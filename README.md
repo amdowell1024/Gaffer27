@@ -13,11 +13,15 @@ Made for iPhone on iOS 18 (Safari). Also runs in desktop browsers.
 Open that address in Safari, then **Share > Add to Home Screen** and start your career from the icon.
 Safari and the Home Screen app keep separate saves. Move a career between them with **More > Save & backup**.
 After the first load it also works offline.
+Matches are drawn sideways. Turn on Portrait Orientation Lock in Control Center and the picture never flips.
 
 ## Desktop keys
-WASD or arrows move, J pass/press, K shoot/slide, L through/switch, I lob, Shift sprint, Esc pause.
+WASD or arrows move, K is A (shoot, slide tackle), J is B (pass, pressure), L is C (through or hold to lob, switch), Shift sprint, Space skill move, Esc pause.
 
 ## Files
-`data.js` clubs and players, `engine.js` career, `sim.js` match simulation, `view3d.js` 3D drawing, `play.js` match controls, `ui.js` screens, `sw.js` offline support.
+`data.js` clubs and players, `engine.js` career, `sim.js` match simulation, `human.js` footballer model and motion, `view3d.js` 3D drawing, `play.js` match controls, `ui.js` screens, `sw.js` offline support.
+
+## Credits
+Footballer model derived from the MakeHuman base mesh (CC0, makehumancommunity.org). Running and kicking motion from the Carnegie Mellon University motion capture database (mocap.cs.cmu.edu), created with funding from NSF EIA-0196217. three.js and the Barlow fonts under their own licences, included here.
 
 Unofficial fan project, not affiliated with any league, club, player or EA. Player ratings are based on public FC 27 ratings.
