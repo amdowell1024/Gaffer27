@@ -151,6 +151,7 @@ function nav() {
 }
 function render() {
   if (!S) { startScreen(); return; }
+  if (!S.v3) migrate();
   if (live) { renderLive(); return; }
   theme();
   const clubOnly = ["squad", "tactics", "transfers", "contracts", "club", "staff", "academy", "creator"];
@@ -159,6 +160,7 @@ function render() {
   app.innerHTML = header() + `<div class="wrap">${V()}</div>` + nav();
   app.querySelectorAll(".seg:not(.wrapseg) .on").forEach(b => { b.parentElement.scrollLeft = b.offsetLeft - b.parentElement.offsetLeft - 60; });
   if (view === "tactics") { dragSetup(); app.querySelectorAll("[data-tk]").forEach(x => x.onchange = () => { myClub().tk[x.dataset.tk] = +x.value || null; save(); }); }
+  app.querySelectorAll("[data-lm]").forEach(x => x.onchange = () => { tab[x.dataset.lm] = x.dataset.lm === "la" ? +x.value : x.value; keepY(); });
   if (view === "creator") mountPreview(); else if (prev) { prev.dispose(); prev = null; pvCanvas = null; ed = null; }
   save();
 }
@@ -335,12 +337,13 @@ async function startLive() {
       ${st.mode === "one" ? `<label class="f" for="lk">Play as</label><select id="lk">${men.map(([id, s]) => `<option value="${id}" ${id === st.lock ? "selected" : ""}>${s} · ${esc(P(id).name)} (${P(id).ovr})${P(id).cr ? " ★" : ""}</option>`).join("")}</select>` : ""}
       ${st.mode !== "text" ? `<label class="f">Difficulty</label><div class="seg wrapseg" id="df">${DIFFS.map((d, i) => `<button data-d="${i}" class="${st.diff === i ? "on" : ""}">${d[0]}</button>`).join("")}</div>
       <label class="f">Half length</label><div class="seg wrapseg" id="hl">${[1, 2, 3, 4, 6].map(n => `<button data-h="${n}" class="${st.half === n ? "on" : ""}">${n} min</button>`).join("")}</div>` : ""}
+      <label class="f">Substitutes</label><button class="btn block" id="bn" style="display:block;font-weight:500;text-align:start;height:auto;padding:10px 12px;line-height:1.35"><span class="small">${userLineup()[1].map(id => esc(P(id).name.split(" ").slice(-1)[0])).join(", ")}</span> <b class="small">Change</b></button>
       <label class="f" for="tt">Team talk</label><select id="tt"><option value="-1">Say nothing</option>${TALKS.map((t, i) => `<option value="${i}" ${st.tt === i ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>
       <p><button class="btn pri block play" id="ko">Kick off</button></p>${st.mode !== "text" ? `<p class="small muted">Play sideways, top of the phone to the left. Turn on your iPhone's rotation lock first and the picture never flips.</p>` : ""}`;
     el.querySelectorAll("[data-m]").forEach(b => b.onclick = () => { st.mode = b.dataset.m; draw(el); }); el.querySelectorAll("[data-d]").forEach(b => b.onclick = () => { st.diff = +b.dataset.d; draw(el); }); el.querySelectorAll("[data-h]").forEach(b => b.onclick = () => { st.half = +b.dataset.h; draw(el); });
-    const lk = el.querySelector("#lk"); if (lk) lk.onchange = () => { st.lock = +lk.value; }; el.querySelector("#tt").onchange = e => { st.tt = +e.target.value; }; el.querySelector("#ko").onclick = () => { Sound.on = st.sound; if (st.mode !== "text") Sound.start(); closeSheet("go"); };
+    const lk = el.querySelector("#lk"); if (lk) lk.onchange = () => { st.lock = +lk.value; }; el.querySelector("#tt").onchange = e => { st.tt = +e.target.value; }; el.querySelector("#bn").onclick = () => closeSheet("bench"); el.querySelector("#ko").onclick = () => { Sound.on = st.sound; if (st.mode !== "text") Sound.start(); closeSheet("go"); };
   };
-  if (await sheet(`${short(C(h))} v ${short(C(a))}`, "", { mount: draw }) !== "go") return;
+  for (; ;) { const r = await sheet(`${short(C(h))} v ${short(C(a))}`, "", { mount: draw }); if (r === "go") break; if (r !== "bench") return; await benchMenu(); save(); }
   const m = newMatch(h, a); m.exp = [expPts(m, 0), expPts(m, 1)]; let react = "";
   if (st.tt >= 0) { const cx = talkContext(m, si), [v, re] = talkEffect(st.tt, cx); m.sides[si].talk = talkMult(v, S.mgr.skills.Motivation); boost = v * 1.2; react = re; m.dirty = true; }
   if (st.mode !== "text") {
@@ -511,21 +514,34 @@ function seasonEnd() {
   window.scrollTo(0, 0);
 }
 // ---------------------------------------------------------------- squad & players
+const mineLoan = p => !!(p.loan && S.mgr.club && p.loan.from === S.mgr.club);
 function playerRow(p, right) {
-  const st = p.injury ? `<span class="bad small"> · INJ ${p.injury}w</span>` : p.susp ? `<span class="bad small"> · SUS</span>` : p.listed ? `<span class="warn small"> · listed</span>` : "";
+  const st = p.injury ? `<span class="bad small"> · INJ ${p.injury}w</span>` : p.susp ? `<span class="bad small"> · SUS</span>` : p.loan ? `<span class="warn small"> · on loan${mineLoan(p) ? ` at ${esc(short(C(p.club)))}` : ` from ${esc(short(C(p.loan.from)))}`}</span>` : p.listed ? `<span class="warn small"> · listed</span>` : p.ll ? `<span class="warn small"> · for loan</span>` : "";
   const mine = p.club === S.mgr.club;
   const sub = mine ? `${posStr(p)} · ${p.age} · <span class="${fitCls(p.fitness)}">${Math.round(p.fitness)}%</span> · <span class="${moraleTxt(p.morale)[1]}">${moraleTxt(p.morale)[0]}</span> · ${p.season.apps}/${p.season.goals}/${p.season.assists}`
     : `${posStr(p)} · ${p.age} · ${p.club ? esc(short(C(p.club))) : "Free agent"}${p.club ? ` · ${money(value(p))}` : ""} · POT ${knownPot(p)}`;
   return `<button class="li" data-a="player" data-v="${p.id}">${ovrB(p.ovr)}<span class="main"><span class="nm">${p.cr ? '<span class="star">★</span> ' : ""}${esc(p.name)}${isFormer(p.id) && !mine ? ' <span class="warn">former</span>' : ""}</span><span class="sub">${sub}${st}</span></span>${right || ""}</button>`;
 }
 VIEWS.squad = () => {
-  const c = myClub(); const sq = squad(c.key);
+  const c = myClub(), t = tab.sq || "first", out = loansOut(), yo = u21s(), tr = trialists(), first = squad(c.key).filter(p => !p.u21);
   const ord = {}; POS.forEach((p, i) => ord[p] = i);
-  if (sortBy === "pos") sq.sort((a, b) => ord[pos0(a)] - ord[pos0(b)] || b.ovr - a.ovr); else sq.sort((a, b) => b.ovr - a.ovr);
-  return `<div class="seg"><button class="${sortBy === "pos" ? "on" : ""}" data-a="sort" data-v="pos">By position</button><button class="${sortBy === "ovr" ? "on" : ""}" data-a="sort" data-v="ovr">By rating</button><button data-a="plan">Season plan</button></div>
-  <button class="btn pri block" data-a="create" style="margin-bottom:12px">Create a player</button>
-  <p class="small muted">${sq.length} players · Strength ${strength(c.key).toFixed(1)} · Wages £${wageBill(c.key)}k of £${c.wb}k/wk · Apps/Goals/Assists shown</p>
-  <div class="card"><div class="list">${sq.map(p => playerRow(p)).join("")}</div></div>`;
+  const srt = a => sortBy === "pos" ? a.sort((x, y) => ord[pos0(x)] - ord[pos0(y)] || y.ovr - x.ovr) : a.sort((x, y) => y.ovr - x.ovr);
+  const tabs = `<div class="seg wrapseg three">${[["first", `Seniors ${first.length}`], ["u21", `U21 ${yo.length}${tr.length ? " ●" : ""}`], ["loan", `Loans ${out.length + loansIn().length}`]].map(([k, l]) => `<button class="${t === k ? "on" : ""}" data-a="sqtab" data-v="${k}">${l}</button>`).join("")}</div>`;
+  const sorts = `<div class="seg"><button class="${sortBy === "pos" ? "on" : ""}" data-a="sort" data-v="pos">By position</button><button class="${sortBy === "ovr" ? "on" : ""}" data-a="sort" data-v="ovr">By rating</button><button data-a="plan">Season plan</button></div>`;
+  if (t === "u21") {
+    const u = S.u21 || newU21(), n = u.w + u.d + u.l;
+    return tabs + (tr.length ? `<div class="card hot"><h3>Youth intake</h3><p class="small muted">Sign the ones you want. Anyone unsigned leaves when the season ends.</p><div class="list">${tr.sort((a, b) => b.pot - a.pot).map(p => `<button class="li" data-a="trial" data-v="${p.id}">${ovrB(p.ovr)}<span class="main"><span class="nm">${esc(p.name)}</span><span class="sub">${posStr(p)} · ${p.age} · ${esc(p.nat)} · could reach ${potBand(p)}</span></span><span class="pill good">Sign</span></button>`).join("")}</div>${tr.length > 1 ? `<button class="btn block" data-a="trialAll">Sign all ${tr.length}</button>` : ""}</div>` : "") +
+      `<div class="card"><h3>U21 season</h3>${n ? `<p>Won ${u.w}, drawn ${u.d}, lost ${u.l} · goals ${u.gf}–${u.ga}</p>${u.log.slice(0, 5).map(g => `<p class="small" style="margin:5px 0"><b class="${g[2] > g[3] ? "good" : g[2] < g[3] ? "bad" : ""}">${g[2]}–${g[3]}</b> v ${esc(g[1])}${g[4] ? ` · ${esc(g[4])}` : ""} <span class="muted">· best: ${esc(g[5])}</span></p>`).join("")}` : `<p class="small muted">The U21s play every matchday, and players improve by getting games. Results show up here.</p>`}</div>${sorts}
+      <p class="small muted">${yo.length} players. Tap one to promote, loan out or sell him.${S.intake && S.intake.year === S.year ? "" : " The next youth intake arrives around Matchday 24."}</p>
+      <div class="card"><div class="list">${srt(yo).map(p => { const y = p.yu || [0, 0, 0, 0]; return `<button class="li" data-a="player" data-v="${p.id}">${ovrB(p.ovr)}<span class="main"><span class="nm">${esc(p.name)}</span><span class="sub">${posStr(p)} · ${p.age} · POT ${p.pot} · ${y[0]} apps, ${y[1]} goals${y[0] ? `, avg ${(y[3] / y[0]).toFixed(1)}` : ""}${p.injury ? ` · <span class="bad">INJ ${p.injury}w</span>` : ""}${p.ll ? ' · <span class="warn">for loan</span>' : ""}</span></span></button>`; }).join("")}</div></div>`;
+  }
+  if (t === "loan") {
+    const li = loansIn(), row = p => { const L = p.loan, n = p.season.apps - L.a0, o = mineLoan(p); return `<button class="li" data-a="player" data-v="${p.id}">${ovrB(p.ovr)}<span class="main"><span class="nm">${esc(p.name)}</span><span class="sub">${posStr(p)} · ${p.age} · ${o ? "at" : "from"} ${esc(short(C(o ? p.club : L.from)))} until ${L.md === 19 ? "January" : `June ${L.yr + 1}`}<br>${n} apps, ${p.season.goals} goals${n ? `, avg ${avgR(p).toFixed(1)}` : ""} · ${o ? "they" : "you"} pay ${Math.round(L.w * 100)}%${L.opt ? ` · option ${money(L.opt)}` : ""}</span></span></button>`; };
+    return tabs + `<div class="card"><h3>Out on loan</h3><div class="list">${out.map(row).join("") || `<p class="small muted">Nobody. Open a player's profile and tap Loan out to find him a club.</p>`}</div></div><div class="card"><h3>Borrowed</h3><div class="list">${li.map(row).join("") || `<p class="small muted">Nobody. Look in Transfers > Loans for players you can borrow.</p>`}</div></div>`;
+  }
+  return tabs + `<button class="btn pri block" data-a="create" style="margin-bottom:12px">Create a player</button>${sorts}
+  <p class="small muted">Strength ${strength(c.key).toFixed(1)} · Wages £${wageBill(c.key)}k of £${c.wb}k/wk · Apps/Goals/Assists shown</p>
+  <div class="card"><div class="list">${srt(first).map(p => playerRow(p)).join("")}</div></div>`;
 };
 const attrBars = p => `<div class="ab">${ATTR.map((n, i) => (i === 8) !== (pos0(p) === "GK") && i === 8 ? "" : `<div><span>${n}</span><b class="${ovrCls(p.a[i]) === "o1" ? "" : ""}">${p.a[i]}</b><i><u style="width:${p.a[i]}%;background:${p.a[i] >= 85 ? "var(--good)" : p.a[i] >= 70 ? "var(--acc)" : p.a[i] >= 50 ? "var(--warn)" : "var(--mute)"}"></u></i></div>`).join("")}</div>`;
 async function devSheet(p) {
@@ -545,13 +561,17 @@ async function playerSheet(id) {
   const st = p.season, cr = p.career, mt = moraleTxt(p.morale);
   const ps = S.mgr.pstats[p.id];
   let acts = "";
+  const L = p.loan, yu = p.yu;
   if (p.retired) acts = "";
-  else if (mine) acts = `<div class="row2"><button class="btn" data-r="renew">New contract</button><button class="btn" data-r="list">${p.listed ? "Unlist" : "Transfer list"}</button><button class="btn" data-r="offer">Offer to clubs</button><button class="btn dang" data-r="release">Release</button></div>${p.cr ? `<p><button class="btn pri block" data-r="dev">Develop (${p.cr.pts} skill points)</button></p>` : ""}`;
-  else if (S.mgr.club) acts = `<div class="row2">${p.club ? `<button class="btn pri" data-r="bid">Make a bid</button>` : `<button class="btn pri" data-r="sign">Offer contract</button>`}<button class="btn" data-r="scout">Scout (${S.scout} left)</button><button class="btn" data-r="short">${S.shortlist.includes(p.id) ? "Remove from shortlist" : "Shortlist"}</button></div>`;
+  else if (mineLoan(p)) acts = `<div class="row2">${L.rec ? `<button class="btn pri" data-r="recall">Recall him</button>` : `<button class="btn" disabled>No recall clause</button>`}<button class="btn" data-r="renew0" disabled>Out on loan</button></div>`;
+  else if (mine && L) acts = `<div class="row2">${L.opt ? `<button class="btn pri" data-r="option">Buy for ${money(L.opt)}</button>` : ""}<button class="btn" data-r="sendback">End the loan</button></div>`;
+  else if (p.trial) acts = `<p><button class="btn pri block" data-r="signtrial">Sign to the U21s</button></p>`;
+  else if (mine) acts = `<div class="row2"><button class="btn pri" data-r="loanout">Loan out</button>${p.u21 ? `<button class="btn pri" data-r="promote">Move to first team</button>` : canU21(p) ? `<button class="btn" data-r="demote">Send to U21s</button>` : ""}<button class="btn" data-r="ll">${p.ll ? "Remove from loan list" : "Loan list"}</button><button class="btn" data-r="renew">New contract</button><button class="btn" data-r="list">${p.listed ? "Unlist" : "Transfer list"}</button><button class="btn" data-r="offer">Offer to clubs</button><button class="btn dang" data-r="release">Release</button></div>${p.cr ? `<p><button class="btn pri block" data-r="dev">Develop (${p.cr.pts} skill points)</button></p>` : ""}`;
+  else if (S.mgr.club) acts = `<div class="row2">${p.club ? `<button class="btn pri" data-r="bid">Make a bid</button><button class="btn" data-r="borrow">Ask to borrow</button>` : `<button class="btn pri" data-r="sign">Offer contract</button>`}<button class="btn" data-r="scout">Scout (${S.scout} left)</button><button class="btn" data-r="short">${S.shortlist.includes(p.id) ? "Remove from shortlist" : "Shortlist"}</button></div>`;
   const intr = !mine && S.mgr.club && !p.retired ? interest(p, S.mgr.club)[1] : null;
   const r = await sheet(p.name, `
-    <div style="display:flex;gap:12px;align-items:center;margin-bottom:10px">${p.club ? crest(p.club, 44) : ""}<div style="flex:1"><b>${posStr(p)}</b> · Age ${p.age} · ${p.retired ? "Retired" : p.club ? esc(C(p.club).name) : "Free agent"}<br><span class="small muted">${esc(p.pers)}${p.promise && mine ? ` · Promised: ${esc(p.promise)}` : ""}</span></div><div style="text-align:center"><div class="stat">${p.ovr}</div><div class="small muted">POT ${mine ? p.pot : knownPot(p)}</div></div></div>
-    ${p.injury ? `<p class="bad small">Injured: ${esc(p.injName)}, out ${p.injury} more matchday(s)</p>` : ""}${p.susp ? `<p class="bad small">Suspended for ${p.susp} match(es)</p>` : ""}
+    <div style="display:flex;gap:12px;align-items:center;margin-bottom:10px">${p.club ? crest(p.club, 44) : ""}<div style="flex:1"><b>${posStr(p)}</b> · Age ${p.age} · ${p.retired ? "Retired" : p.club ? esc(C(p.club).name) : "Free agent"}<br><span class="small muted">${esc(p.pers)}${p.promise && mine ? ` · Promised: ${esc(p.promise)}` : ""}</span></div><div style="text-align:center"><div class="stat">${p.ovr}</div><div class="small muted">POT ${mine || mineLoan(p) ? p.pot : p.trial ? potBand(p) : knownPot(p)}</div></div></div>
+    ${L ? `<p class="warn small">On loan from ${esc(C(L.from).name)} to ${esc(C(p.club).name)} until ${L.md === 19 ? "January" : `June ${L.yr + 1}`}${L.opt ? `, option to buy ${money(L.opt)}` : ""}</p>` : ""}${p.u21 && mine ? `<p class="small">U21 squad${yu ? `: ${yu[0]} apps, ${yu[1]} goals, ${yu[2]} assists${yu[0] ? `, avg ${(yu[3] / yu[0]).toFixed(1)}` : ""}` : ""}</p>` : ""}${p.injury ? `<p class="bad small">Injured: ${esc(p.injName)}, out ${p.injury} more matchday(s)</p>` : ""}${p.susp ? `<p class="bad small">Suspended for ${p.susp} match(es)</p>` : ""}
     <div class="kv">
       ${p.club ? `<div>Value</div><div>${money(value(p))}${!mine ? ` (asking ~${money(askingPrice(p, S.mgr.club))})` : ""}</div><div>Wage</div><div>£${p.wage}k/wk</div><div>Contract</div><div>June ${p.ce}</div>` : p.retired ? "" : `<div>Wage expectation</div><div>~£${baseWage(p.ovr)}k/wk</div>`}
       <div>Fitness</div><div class="${fitCls(p.fitness)}">${Math.round(p.fitness)}%</div><div>Morale</div><div class="${mt[1]}">${mt[0]}</div>
@@ -568,7 +588,16 @@ async function playerSheet(id) {
   if (!r) return;
   if (r === "edit") { openCreator(p); return; }
   if (r === "dev") { await devSheet(p); render(); return; }
-  if (r === "renew") await negotiate(p, true, 0);
+  if (r === "loanout") await loanOutFlow(p);
+  else if (r === "borrow") await borrowFlow(p);
+  else if (r === "promote") { p.u21 = false; toast(`${p.name} joins the first team.`); }
+  else if (r === "demote") { p.u21 = true; const c = myClub(); if (c.lineup && c.lineup.includes(p.id)) c.lineup = null; toast(`${p.name} will play for the U21s.`); }
+  else if (r === "ll") { p.ll = !p.ll; toast(p.ll ? "On the loan list. Offers come in while the window is open." : "Off the loan list."); }
+  else if (r === "signtrial") { signTrial(p); toast(`${p.name} signs.`); }
+  else if (r === "recall") { if (await confirmBox(`Recall ${p.name}?`, `<p>He leaves ${esc(C(p.club).name)} straight away.</p>`, "Recall")) { returnLoan(p); toast(`${p.name} is back.`); } }
+  else if (r === "sendback") { if (await confirmBox(`End the loan?`, `<p>${esc(p.name)} goes back to ${esc(C(p.loan.from).name)} now. The loan fee is not refunded.</p>`, "Send him back")) { returnLoan(p); toast("Loan ended."); } }
+  else if (r === "option") { const fee = p.loan.opt; if (fee > myClub().balance) toast(`You need ${money(fee)}.`); else await negotiate(p, false, fee); }
+  else if (r === "renew") await negotiate(p, true, 0);
   else if (r === "list") { p.listed = !p.listed; toast(p.listed ? "Transfer listed." : "Removed from the list."); }
   else if (r === "offer") {
     if (!windowOpen()) toast("The transfer window is closed.");
@@ -581,8 +610,48 @@ async function playerSheet(id) {
   else if (r === "short") { if (S.shortlist.includes(p.id)) S.shortlist = S.shortlist.filter(x => x !== p.id); else S.shortlist.push(p.id); toast("Shortlist updated."); }
   render();
 }
+/* Lending a player: pick a club, then agree terms. */
+async function loanOutFlow(p) {
+  if (!windowOpen()) { await info("Window closed", `<p>Loans can be agreed while the transfer window is open. ${esc(windowName())}.</p>`); return; }
+  if (firstTeam(S.mgr.club).length <= 16 && !p.u21) { await info("Squad too small", "<p>You need at least 16 first-team players.</p>"); return; }
+  const key = `${S.year}-${S.md}`; if (!tab.su || tab.su.key !== key) tab.su = { key }; const l = tab.su[p.id] || (tab.su[p.id] = loanSuitors(p));
+  if (!l.length) { await info("No takers", `<p>No club has a place for ${esc(p.name)} right now.${p.ovr < 60 ? " At his level he will learn more with the U21s first. Clubs start asking at around 60 overall." : " Try again next matchday, or put him on the loan list."}</p>`); return; }
+  const i = await choose(`Loan out ${p.name}`, l.map(o => ({ label: esc(C(o.club).name), sub: `${LEAGUES[C(o.club).lg] ? esc(LEAGUES[C(o.club).lg].country) + (C(o.club).tier === 2 ? ", second tier" : "") : "Abroad"} · ${o.role} · pays ${Math.round(o.w * 100)}% of wages${o.fee ? ` · fee ${money(o.fee)}` : ""}`, right: `<span class="pill ${o.role === "Regular Starter" ? "good" : ""}">Rep ${C(o.club).rep}</span>` })), "Players up to 23 develop fastest where they start every week.");
+  if (i !== null) await loanTerms(p, l[i]);
+}
+const sel = (id, l, o, v) => `<label class="f" for="${id}">${l}</label><select id="${id}">${o.map(([k, t]) => `<option value="${k}" ${k === v ? "selected" : ""}>${t}</option>`).join("")}</select>`;
+const PCTS = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100].map(n => [n, `${n}%`]);
+const lens = p => LOANLEN.filter(([k]) => (k !== "jan" || S.phase === "preseason" || S.md < 15) && (k !== "two" || p.ce >= S.year + 2)).map(([k, l]) => [k, l]);
+function loanTerms(p, o) {
+  const c = C(o.club), opts = o.opt ? [[0, "No option"], [r1(o.opt), `${money(o.opt)} (what they want)`], [r1(o.opt * 1.25), money(o.opt * 1.25)], [r1(o.opt * 1.6), money(o.opt * 1.6)]] : [[0, "No option"]];
+  return sheet(`${p.name} to ${c.name}`, `<p>They see him as a <b>${o.role.toLowerCase()}</b>.</p>${sel("ll", "Length", lens(p), "end")}<div class="row2"><div>${sel("lw", "Wages they pay", PCTS, Math.round(o.w * 10) * 10)}</div><div><label class="f" for="lf">Loan fee (£m)</label><input id="lf" type="number" inputmode="decimal" step=".1" min="0" value="${o.fee}"></div></div>${sel("lo", "Option to buy", opts, 0)}<label class="ck"><input type="checkbox" id="lr" checked> Recall clause, so you can bring him back early</label><p class="small" id="lx"></p><div class="row2"><button class="btn" data-close>Cancel</button><button class="btn pri" id="lgo">Offer these terms</button></div>`, { mount(el) {
+    let n = 0; const g = x => el.querySelector(x); g("#lgo").onclick = () => {
+      const t = { len: g("#ll").value, w: +g("#lw").value / 100, fee: Math.max(0, +g("#lf").value || 0), opt: +g("#lo").value, rec: g("#lr").checked, role: o.role }, [a, inf] = loanOutTerms(o, t); n++;
+      if (a === "accept" && C(o.club).balance >= t.fee) { startLoan(p, o.club, t); if (tab.su) delete tab.su[p.id]; save(true); toast(`${p.name} joins ${c.name} on loan.`); closeSheet("ok"); return; }
+      g("#lx").className = "small bad"; if (a === "reject" || n > 3) { g("#lx").textContent = a === "reject" ? inf : `${c.name} have had enough of the talks.`; g("#lgo").disabled = true; if (tab.su && tab.su[p.id]) tab.su[p.id] = tab.su[p.id].filter(x => x !== o); return; }
+      g("#lx").textContent = `Not quite. They offered ${Math.round(o.w * 100)}% of his wages${o.fee ? ` and ${money(o.fee)}` : " and no fee"}${o.opt && !t.opt ? ", and they would like an option to buy" : ""}.`;
+    };
+  } });
+}
+async function borrowFlow(p) {
+  const c = myClub(); if (!windowOpen()) { await info("Window closed", `<p>Loans can be agreed while the transfer window is open. ${esc(windowName())}.</p>`); return; }
+  if (loansIn().length >= 6) { await info("Loan limit", "<p>You already have six borrowed players.</p>"); return; }
+  const [ok, why] = canBorrow(p); if (!ok) { await info("No deal", `<p>${esc(why)}</p>`); return; }
+  const n = borrowTerms(p), exp = loanRole(p, c.key), hi = p.pot >= 86 && p.age <= 21;
+  await sheet(`Borrow ${p.name}`, `<p class="small muted">${esc(C(p.club).name)} · wage £${p.wage}k/wk · wage budget room £${c.wb - wageBill(c.key)}k/wk · budget ${money(c.balance)}</p>${sel("ll", "Length", lens(p), "end")}${sel("lq", "Playing time you promise", [["Regular Starter", "Regular starter"], ["Rotation", "Rotation"], ["Squad Player", "Squad player"]], exp)}<div class="row2"><div>${sel("lw", "Wages you pay", PCTS, Math.round(n.w * 10) * 10)}</div><div><label class="f" for="lf">Loan fee (£m)</label><input id="lf" type="number" inputmode="decimal" step=".1" min="0" value="${n.fee}"></div></div>${sel("lo", "Option to buy", [[0, "No option"], [n.opt, money(n.opt)], [r1(n.opt * 1.2), money(n.opt * 1.2)], [r1(n.opt * 1.5), money(n.opt * 1.5)]], 0)}${hi ? `<p class="small muted">They are unlikely to sell a talent like this.</p>` : ""}<p class="small" id="lx"></p><div class="row2"><button class="btn" data-close>Cancel</button><button class="btn pri" id="lgo">Make the offer</button></div>`, { mount(el) {
+    let k = 0; const g = x => el.querySelector(x), say = (t, end) => { g("#lx").className = "small bad"; g("#lx").textContent = t; if (end) g("#lgo").disabled = true; };
+    g("#lgo").onclick = () => {
+      const t = { len: g("#ll").value, role: g("#lq").value, w: +g("#lw").value / 100, fee: Math.max(0, +g("#lf").value || 0), opt: +g("#lo").value };
+      if (t.fee > c.balance) return say("You cannot afford that fee."); if (wageBill(c.key) + p.wage * t.w > c.wb) return say("The board blocks this: it would break the wage budget.");
+      const [a, inf] = borrowAnswer(p, t); k++;
+      if (a === "accept") { startLoan(p, c.key, t); save(true); toast(`${p.name} joins on loan.`); closeSheet("ok"); return; }
+      say(k >= 3 && a !== "reject" ? "Talks have broken down." : inf, a === "reject" || k >= 3);
+    };
+  } });
+}
 async function makeBid(p) {
   const c = myClub();
+  if (p.loan) { await info("On loan", `<p>${esc(p.name)} is on loan from ${esc(C(p.loan.from).name)}. Bid when he goes back.</p>`); return; }
   if (!windowOpen()) { await info("Window closed", "<p>The transfer window is closed. You can still sign free agents.</p>"); return; }
   const [sc, txt] = interest(p, c.key);
   if (sc < -12) { await info("Not interested", `<p>${esc(p.name)}: ${esc(txt)}. A bid would be pointless.</p>`); return; }
@@ -681,14 +750,14 @@ VIEWS.tactics = () => {
   return `<div class="pitch ${tab.drag ? "drag" : ""}" id="pitch"><span class="cc"></span>${chips.join("")}</div>
   <p class="small muted">${tab.drag ? "Drag any player to where you want him to stand. This changes where he plays in 3D matches." : `Tap a player to change him or his role. The ring shows position fit: white good, yellow okay, red poor. ${c.lineup ? "Manual lineup (gaps auto-filled)." : "Auto-picking the best XI."}`}</p>
   <div class="row2"><button class="btn" data-a="autoXI">Auto-pick best XI</button><button class="btn" data-a="formation">Shape: ${t.f}</button><button class="btn ${tab.drag ? "pri" : ""}" data-a="dragMode">${tab.drag ? "Done moving" : "Move positions"}</button><button class="btn" data-a="resetPos">Reset positions</button></div>
+  <div style="height:12px"></div>${benchCard(lu, bench)}
   <div class="card" style="margin-top:12px">
     <p style="margin:0 0 6px">Style: <b>${style}</b> · your mastery ${styleLevel(style)}/10 · familiarity ${pct(c.fam[t.f])}</p>
     ${seg("Mentality", "m", MENT, [-2, -1, 0, 1, 2])}${seg("Pressing", "p", PRESS, [-1, 0, 1])}${seg("Tempo", "t", TEMPO, [-1, 0, 1])}${seg("Width", "w", WIDTH, [-1, 0, 1])}${seg("Back line", "l", LINE, [-1, 0, 1])}
     <label class="f">Presets</label><div class="seg">${Object.keys(PRESETS).map(n => `<button data-a="preset" data-v="${n}">${n} ${styleLevel(n) ? `(${styleLevel(n)})` : ""}</button>`).join("")}</div>
   </div>
   <div class="card"><h3>Captain and set pieces</h3><div class="row2">${tkSel("Captain", "cap")}${tkSel("Penalties", "pen")}${tkSel("Free kicks", "fk")}${tkSel("Corners", "ck")}</div></div>
-  <div class="card"><h3>Training focus</h3><div class="list">${Object.entries(TRAINING).map(([k, d]) => `<button class="li" data-a="train" data-v="${k}"><span class="main"><span class="nm">${k}${t.tr === k ? ' <span class="good">✓</span>' : ""}</span><span class="sub">${d}</span></span></button>`).join("")}</div></div>
-  <div class="card"><h3>Bench</h3><p class="small">${bench.map(id => esc(P(id).name)).join(", ")}</p></div>`;
+  <div class="card"><h3>Training focus</h3><div class="list">${Object.entries(TRAINING).map(([k, d]) => `<button class="li" data-a="train" data-v="${k}"><span class="main"><span class="nm">${k}${t.tr === k ? ' <span class="good">✓</span>' : ""}</span><span class="sub">${d}</span></span></button>`).join("")}</div></div>`;
 };
 async function slotMenu(si) {
   if (tab.drag) return; const c = myClub(), slot = slotsOf(c.tactic.f)[si], [lu] = userLineup(), p = lu[si] ? P(lu[si]) : null, cur = (c.duty[si] || 0);
@@ -701,20 +770,34 @@ function dragSetup() {
   el.addEventListener("pointermove", e => { if (!d) return; const r = el.getBoundingClientRect(), dx = (e.clientX - d.x) / r.width * 100, dy = (e.clientY - d.y) / r.height * 100; d.b.style.left = clamp(d.l + dx, 8, 92) + "%"; d.b.style.top = clamp(d.t + dy, 6, 88) + "%"; c.off[d.i] = [clamp(d.o[0] - dy / 38, -1, 1), clamp(d.o[1] + dx / 46, -1.6, 1.6)]; });
   const up = () => { if (d) { d = null; save(); } }; el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
 }
+const benchCard = (lu, b) => `<div class="card"><h3>Substitutes</h3><p class="small muted">Tap a name to change him. These nine are your options during the match.</p><div class="list">${b.map((id, i) => { const p = P(id); return `<button class="li" data-a="bench" data-v="${i}">${ovrB(p.ovr)}<span class="main"><span class="nm">${esc(p.name)}</span><span class="sub">${posStr(p)} · condition ${Math.round(p.fitness)}%${p.u21 ? " · U21" : ""}</span></span><span class="muted">Change</span></button>`; }).join("")}</div>${myClub().bench ? `<button class="btn block" data-a="benchAuto">Let the assistant pick the bench</button>` : ""}</div>`;
+async function benchPick(i) {
+  const c = myClub(), [lu, b] = userLineup(), cur = P(b[i]), ord = {}; POS.forEach((p, n) => ord[p] = n);
+  const l = squad(c.key).filter(p => avail(p) && !lu.includes(p.id) && p.id !== b[i]).sort((x, y) => (b.includes(x.id) - b.includes(y.id)) || (!!x.u21 - !!y.u21) || ord[pos0(x)] - ord[pos0(y)] || y.ovr - x.ovr);
+  const j = await choose(`Instead of ${cur ? cur.name : "nobody"}`, l.map(p => ({ label: esc(p.name) + (b.includes(p.id) ? ' <span class="muted small">(on the bench)</span>' : p.u21 ? ' <span class="muted small">(U21)</span>' : ""), sub: `${posStr(p)} · ${p.age} · condition ${Math.round(p.fitness)}%`, right: ovrB(p.ovr) })));
+  if (j !== null) setBench(i, l[j].id);
+}
+/* The same choice from the pre-match screen. */
+async function benchMenu() {
+  for (; ;) {
+    const [, b] = userLineup(), i = await choose("Your substitutes", b.map(id => ({ label: esc(P(id).name), sub: `${posStr(P(id))} · condition ${Math.round(P(id).fitness)}%`, right: ovrB(P(id).ovr) })).concat([{ label: "Let the assistant pick" }, { label: "<b>Done</b>" }]), "Tap a player to swap him for someone else.");
+    if (i === null || i === b.length + 1) return; if (i === b.length) { myClub().bench = null; continue; } await benchPick(i);
+  }
+}
 async function pickSlot(si) {
   const c = myClub(), slots = slotsOf(c.tactic.f); const [lu] = userLineup(); const lineup = lu.slice();
-  const cands = squad(c.key).filter(avail).sort((a, b) => b.ovr * posFit(b.positions, slots[si]) - a.ovr * posFit(a.positions, slots[si])).slice(0, 18);
-  const j = await choose(`Pick for ${slots[si]}`, cands.map(p => ({ label: esc(p.name) + (lineup.includes(p.id) ? ' <span class="muted small">(in XI)</span>' : ""), sub: `${posStr(p)} · ${pct(posFit(p.positions, slots[si]))} fit · condition ${Math.round(p.fitness)}%`, right: ovrB(p.ovr) })));
+  const cands = squad(c.key).filter(avail).sort((a, b) => (!!a.u21 - !!b.u21) * 100 + b.ovr * posFit(b.positions, slots[si]) - a.ovr * posFit(a.positions, slots[si])).slice(0, 30);
+  const j = await choose(`Pick for ${slots[si]}`, cands.map(p => ({ label: esc(p.name) + (lineup.includes(p.id) ? ' <span class="muted small">(in XI)</span>' : p.u21 ? ' <span class="muted small">(U21)</span>' : ""), sub: `${posStr(p)} · ${pct(posFit(p.positions, slots[si]))} fit · condition ${Math.round(p.fitness)}%`, right: ovrB(p.ovr) })));
   if (j === null) return;
   const nid = cands[j].id, at = lineup.indexOf(nid);
-  if (at >= 0) lineup[at] = lineup[si];
+  const off = lineup[si], bi = userBench(lu).indexOf(nid); if (at >= 0) lineup[at] = off; else if (bi >= 0 && off) { const b = userBench(lu); b[bi] = off; c.bench = b; }
   lineup[si] = nid; c.lineup = lineup; render();
 }
 
 // ---------------------------------------------------------------- transfers
 VIEWS.transfers = () => {
   const c = myClub(), t = tab.tr || "search";
-   const tabs = [["search", "Search"], ["short", `Shortlist (${S.shortlist.length})`], ["fa", "Free agents"], ["former", "Former players"], ["offers", `Offers (${S.offers.filter(o => P(o.pid).club === S.mgr.club).length})`], ["news", "News"]];
+   const tabs = [["search", "Search"], ["short", `Shortlist (${S.shortlist.length})`], ["loans", "Loans"], ["fa", "Free agents"], ["former", "Former players"], ["offers", `Offers (${S.offers.filter(o => P(o.pid).club === S.mgr.club).length})`], ["news", "News"]];
   let body = "";
   if (t === "search") {
     const f = tab.f || { name: "", pos: "", min: 72, age: 40, max: 300, lg: "" };
@@ -729,6 +812,9 @@ VIEWS.transfers = () => {
   } else if (t === "short") {
     const l = S.shortlist.map(P).filter(p => p && !p.retired && p.club !== S.mgr.club);
     body = `<div class="card"><div class="list">${l.map(p => playerRow(p)).join("") || "<p class='muted'>Add players to your shortlist from their profile.</p>"}</div></div>`;
+  } else if (t === "loans") {
+    const f = tab.lp || "", a = tab.la || 0, l = loanMarket(f, a);
+    body = `<p class="small muted">Players their clubs would lend. You have ${loansIn().length} of 6 borrowed players.</p><div class="row2"><div><label class="f" for="lp">Position</label><select id="lp" data-lm="lp"><option value="">Any</option>${POS.map(p => `<option ${f === p ? "selected" : ""}>${p}</option>`).join("")}</select></div><div><label class="f" for="la">Age</label><select id="la" data-lm="la">${[[0, "Any"], [21, "21 or under"], [23, "23 or under"], [26, "26 or under"]].map(([v, t]) => `<option value="${v}" ${a === v ? "selected" : ""}>${t}</option>`).join("")}</select></div></div><div class="card" style="margin-top:12px"><div class="list">${l.map(p => playerRow(p)).join("") || "<p class='muted'>Nobody fits right now.</p>"}</div></div>`;
   } else if (t === "fa") {
     const l = S.fa.map(P).sort((a, b) => b.ovr - a.ovr).slice(0, 60);
     body = `<p class="small muted">Free agents can be signed at any time, even when the window is closed.</p><div class="card"><div class="list">${l.map(p => playerRow(p)).join("")}</div></div>`;
@@ -737,13 +823,14 @@ VIEWS.transfers = () => {
     body = `<p class="small muted">Players you've managed before are keener to join you and ask for about 15% less in wages.</p><div class="card"><div class="list">${l.map(p => playerRow(p)).join("") || "<p class='muted'>Nobody yet. Players you manage who later move on will appear here.</p>"}</div></div>`;
   } else if (t === "offers") {
     const l = S.offers.filter(o => P(o.pid).club === S.mgr.club);
-    body = `<div class="card"><div class="list">${l.map(o => `<button class="li" data-a="offerResp" data-v="${S.offers.indexOf(o)}">${crest(o.club, 34)}<span class="main"><span class="nm">${esc(C(o.club).name)} bid ${money(o.fee)}</span><span class="sub">for ${esc(P(o.pid).name)} · value ${money(value(P(o.pid)))} · expires after MD${o.exp - 1}</span></span></button>`).join("") || "<p class='muted'>No offers at the moment. Transfer-list players or offer them to clubs from their profile.</p>"}</div></div>`;
+    body = `<div class="card"><div class="list">${l.map(o => `<button class="li" data-a="offerResp" data-v="${S.offers.indexOf(o)}">${crest(o.club, 34)}<span class="main"><span class="nm">${o.loan ? `${esc(C(o.club).name)}: loan` : `${esc(C(o.club).name)} bid ${money(o.fee)}`}</span><span class="sub">for ${esc(P(o.pid).name)} · ${o.loan ? `${o.role} · pay ${Math.round(o.w * 100)}% of wages` : `value ${money(value(P(o.pid)))}`} · expires after MD${o.exp - 1}</span></span></button>`).join("") || "<p class='muted'>No offers at the moment. Transfer-list players or offer them to clubs from their profile.</p>"}</div></div>`;
   } else body = `<div class="card">${S.news.filter(n => n.t.startsWith("TRANSFER") || n.t.includes("released")).slice(0, 50).map(n => `<p class="small" style="margin:6px 0">${esc(n.t.replace("TRANSFER: ", ""))}</p>`).join("") || "<p class='muted'>No transfer news yet.</p>"}</div>`;
   return `<p class="small"><b>${esc(windowName())}</b><br><span class="muted">Budget ${money(c.balance)} · Wages £${wageBill(c.key)}k of £${c.wb}k · Scout reports ${S.scout}</span></p>
     <div class="seg">${tabs.map(([k, l]) => `<button class="${t === k ? "on" : ""}" data-a="trtab" data-v="${k}">${l}</button>`).join("")}</div>${body}`;
 };
 async function offerResp(i) {
   const o = S.offers[i]; if (!o) return; const p = P(o.pid);
+  if (o.loan) { const j = await choose(`${C(o.club).name} want ${p.name} on loan`, [{ label: "Discuss terms" }, { label: "Reject" }], `${o.role}. They would pay ${Math.round(o.w * 100)}% of his wages${o.fee ? ` and a ${money(o.fee)} fee` : ""}.`); if (j === 0) { if (windowOpen()) await loanTerms(p, o); else toast("The transfer window is closed."); } else if (j === 1) S.offers.splice(S.offers.indexOf(o), 1); render(); return; }
   const j = await choose(`${C(o.club).name}: ${money(o.fee)} for ${p.name}`, [{ label: "Accept" }, { label: "Reject" }, { label: "Counter-offer" }], `His value: ${money(value(p))}.`);
   if (j === 0) { acceptOffer(o); toast(`${p.name} sold to ${C(o.club).name}.`); }
   else if (j === 1) { S.offers.splice(S.offers.indexOf(o), 1); toast("Offer rejected."); }
@@ -784,7 +871,7 @@ VIEWS.stats = () => {
   return lgSeg(l, "lgtab") + list("Goals", p => p.season.goals, p => p.season.goals) + list("Assists", p => p.season.assists, p => p.season.assists) + list("Average rating", p => avgR(p), p => avgR(p).toFixed(2), ps.filter(p => p.season.apps >= Math.max(3, Math.floor((S.md - 1) / 2))));
 };
 VIEWS.contracts = () => {
-  const sq = squad(S.mgr.club).sort((a, b) => a.ce - b.ce || b.ovr - a.ovr);
+  const sq = squad(S.mgr.club).filter(p => !p.loan).concat(loansOut()).sort((a, b) => a.ce - b.ce || b.ovr - a.ovr);
   return `<p class="small muted">Tap a player to renew. Red = expires this summer.</p><div class="card"><div class="list">${sq.map(p => `<button class="li" data-a="renewP" data-v="${p.id}">${ovrB(p.ovr)}<span class="main"><span class="nm">${esc(p.name)}</span><span class="sub">${pos0(p)} · ${p.age} · £${p.wage}k/wk · <span class="${p.ce <= S.year + 1 ? "bad" : ""}">June ${p.ce}</span>${p.promise ? ` · ${esc(p.promise)}` : ""}</span></span></button>`).join("")}</div></div>`;
 };
 VIEWS.inbox = () => `<div class="row2" style="margin-bottom:10px"><button class="btn" data-a="readAll">Mark all read</button><span></span></div><div class="card"><div class="list">${S.inbox.map((m, i) => `<button class="li" data-a="openMsg" data-v="${i}"><span class="main"><span class="nm">${m.read ? "" : '<span class="warn">● </span>'}${esc(m.title)}</span><span class="sub">${esc(m.when)}</span></span></button>`).join("") || "<p class='muted'>No messages.</p>"}</div></div>`;
@@ -851,7 +938,7 @@ function blankPlayer() {
   preset("Prospect");
 }
 function openCreator(p) {
-  if (p) ed = { p, name: p.name, num: p.num || 0, nat: p.nat || "", age: p.age, ht: p.ht || 181, positions: p.positions.slice(), ft: p.ft, wf: p.wf, sm: p.sm, a: p.a.slice(), pot: p.pot, look: Object.assign({}, lookOf(p)), tr: traitsOf(p).slice() };
+  if (p) ed = { p, n0: p.name, t0: p.nat, name: p.name, num: p.num || 0, nat: p.nat || "", age: p.age, ht: p.ht || 181, positions: p.positions.slice(), ft: p.ft, wf: p.wf, sm: p.sm, a: p.a.slice(), pot: p.pot, look: Object.assign({}, lookOf(p)), tr: traitsOf(p).slice() };
   else blankPlayer();
   tab.ed = "look"; view = "creator"; window.scrollTo(0, 0); render();
 }
@@ -861,7 +948,7 @@ const edOvr = () => { if (!ed.p) return calcOvr(ed); return clamp(Math.round(ed.
 VIEWS.creator = () => {
   if (!ed) blankPlayer(); const L = ed.look, t = tab.ed || "look", gk = ed.positions[0] === "GK";
   const sw = (k, arr) => `<div class="sw">${arr.map((c, i) => `<button style="background:${c}" class="${L[k] === i ? "on" : ""}" data-a="edl" data-v="${k}:${i}" aria-label="Option ${i + 1}"></button>`).join("")}</div>`, op = (k, arr) => `<div class="seg wrapseg">${arr.map((n, i) => `<button class="${L[k] === i ? "on" : ""}" data-a="edl" data-v="${k}:${i}">${n}</button>`).join("")}</div>`;
-  const body = t === "look" ? `<label class="f">Skin tone</label>${sw("skin", SKINS)}<label class="f">Hair</label>${op("hair", HAIRS)}<label class="f">Hair colour</label>${sw("hc", HAIRC)}<label class="f">Facial hair</label>${op("beard", BEARDS)}<label class="f">Boots</label>${sw("boots", BOOTS)}
+  const body = t === "look" ? `${ed.p && ed.p.look && (ed.p.real || ed.p.lk) ? `<button class="btn block" data-a="realLook">Back to his real look</button>` : ""}<label class="f">Skin tone</label>${sw("skin", SKINS)}<label class="f">Hair</label>${op("hair", HAIRS)}<label class="f">Hair colour</label>${sw("hc", HAIRC)}<label class="f">Facial hair</label>${op("beard", BEARDS)}<label class="f">Boots</label>${sw("boots", BOOTS)}
       <label class="f">Build</label><div class="seg wrapseg">${["Slim", "Lean", "Average", "Strong", "Powerful"].map((n, i) => `<button class="${L.build === i - 2 ? "on" : ""}" data-a="edl" data-v="build:${i - 2}">${n}</button>`).join("")}</div>
       <label class="f">Sleeves</label>${op("sl", SLEEVES)}<label class="f">Socks</label>${op("so", SOCKS)}<label class="f">Accessories</label><div class="seg wrapseg"><button class="${L.band ? "on" : ""}" data-a="edt" data-v="band">Headband</button><button class="${L.glove ? "on" : ""}" data-a="edt" data-v="glove">Gloves</button></div><label class="f">Goal celebration</label>${op("cele", CELES)}`
     : t === "bio" ? `<label class="f" for="en">Name</label><input id="en" type="text" maxlength="24" autocomplete="off" value="${esc(ed.name)}" placeholder="First and last name"><div class="row2"><div><label class="f" for="enum">Shirt number</label><input id="enum" type="number" inputmode="numeric" min="1" max="99" value="${ed.num || ""}"></div><div><label class="f" for="eage">Age</label><input id="eage" type="number" inputmode="numeric" min="15" max="45" value="${ed.age}"></div><div><label class="f" for="eht">Height (cm)</label><input id="eht" type="number" inputmode="numeric" min="150" max="210" value="${ed.ht}"></div><div><label class="f" for="enat">Nationality</label><input id="enat" type="text" maxlength="24" value="${esc(ed.nat)}"></div></div>
@@ -911,7 +998,7 @@ const A = {
   edsave: () => {
     const nm = ed.name.trim().replace(/\s+/g, " "); if (!nm) { tab.ed = "bio"; render(); toast("Give him a name first."); const e = $("#en"); if (e) e.focus(); return; } ed.name = nm;
     const clash = squad(ed.p && ed.p.club ? ed.p.club : S.mgr.club).find(x => x.num === ed.num && x !== ed.p); if (clash) clash.num = 0;
-    let p = ed.p; if (p) { const o = edOvr(); Object.assign(p, { name: nm, num: ed.num, nat: ed.nat, age: ed.age, ht: ed.ht, positions: ed.positions.slice(), ft: ed.ft, wf: ed.wf, sm: ed.sm, a: ed.a.slice(), look: Object.assign({}, ed.look), tr: ed.tr.slice(), ovr: o, pot: Math.max(ed.pot, o), of: 0, ed: 1 }); p.peak = Math.max(p.peak, o); }
+    let p = ed.p; if (p) { const o = edOvr(); Object.assign(p, { name: nm, num: ed.num, nat: ed.nat, age: ed.age, ht: ed.ht, positions: ed.positions.slice(), ft: ed.ft, wf: ed.wf, sm: ed.sm, a: ed.a.slice(), tr: ed.tr.slice(), ovr: o, pot: Math.max(ed.pot, o), of: 0, ed: 1 }); const base = Object.assign({}, p); delete base.look; base.name = ed.n0; base.nat = ed.t0; if (JSON.stringify(lookOf(base)) === JSON.stringify(ed.look) && base.name === nm && base.nat === ed.nat) delete p.look; else p.look = Object.assign({}, ed.look); p.peak = Math.max(p.peak, o); }
     else p = createPlayer(ed, S.mgr.club);
     const isNew = !ed.p; closeCreator("squad"); save(true); if (isNew) toast(`${p.name} joins ${myClub().name}!`); else playerSheet(p.id);
   },
@@ -934,7 +1021,8 @@ const A = {
   liveSkip: () => { const sp = S.settings.speed; S.settings.speed = "instant"; clearTimeout(live.timer); const end = live.m.minute < 45 + live.extra1 ? [45 + live.extra1, "ht"] : live.m.minute < 70 ? [70, "70"] : [90 + live.extra2, "ft"]; runTo(end[0], end[1]); if (S) S.settings.speed = sp; },
   player: v => playerSheet(+v),
   sort: v => { sortBy = v; render(); },
-  plan: () => seasonPlan(),
+  plan: () => seasonPlan(), sqtab: v => { tab.sq = v; render(); }, bench: v => benchPick(+v).then(keepY), benchAuto: () => { myClub().bench = null; keepY(); },
+  trial: v => playerSheet(+v), trialAll: () => { trialists().forEach(signTrial); toast("All signed."); render(); }, realLook: () => { const q = Object.assign({}, ed.p); delete q.look; ed.look = lookOf(q); keepY(); },
   slot: v => slotMenu(+v),
   autoXI: () => { myClub().lineup = null; toast("Your assistant will pick the best XI."); render(); },
   formation: async () => { const n = Object.keys(FORMS); const j = await choose("Formation", n.map(f => ({ label: f, sub: `Familiarity ${pct(myClub().fam[f])}` }))); if (j !== null) { const c = myClub(); c.tactic.f = n[j]; c.lineup = null; c.duty = {}; c.off = {}; render(); } },
@@ -946,7 +1034,7 @@ const A = {
     const f = { name: $("#sn").value.trim(), pos: $("#sp").value, min: +$("#so").value || 40, age: +$("#sa").value || 45, max: +$("#sx").value || 999, lg: $("#sl").value };
     const plain = x => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ø/g, "o").replace(/ı/g, "i").toLowerCase();
     tab.f = f; const nm = plain(f.name);
-    tab.res = Object.values(S.players).filter(p => !p.retired && p.club !== S.mgr.club && (!nm || plain(p.name).includes(nm)) && (!f.pos || p.positions.includes(f.pos)) && p.ovr >= f.min && p.age <= f.age && (!f.lg || (p.club && C(p.club).lg === f.lg)) && (!p.club || value(p) <= f.max)).sort((a, b) => b.ovr - a.ovr).map(p => p.id);
+    tab.res = Object.values(S.players).filter(p => !p.retired && p.club !== S.mgr.club && (!nm || plain(p.name).includes(nm)) && (!f.pos || p.positions.includes(f.pos)) && !p.trial && !mineLoan(p) && p.ovr >= f.min && p.age <= f.age && (!f.lg || (p.club && C(p.club).lg === f.lg)) && (!p.club || value(p) <= f.max)).sort((a, b) => b.ovr - a.ovr).map(p => p.id);
     render();
   },
   offerResp: v => offerResp(+v),

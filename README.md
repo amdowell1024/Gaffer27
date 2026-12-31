@@ -24,4 +24,4 @@ WASD or arrows move, K is A (shoot, slide tackle), J is B (pass, pressure), L is
 ## Credits
 Footballer model derived from the MakeHuman base mesh (CC0, makehumancommunity.org). Running and kicking motion from the Carnegie Mellon University motion capture database (mocap.cs.cmu.edu), created with funding from NSF EIA-0196217. three.js and the Barlow fonts under their own licences, included here.
 
-Unofficial fan project, not affiliated with any league, club, player or EA. Player ratings are based on public FC 27 ratings.
+Unofficial fan project, not affiliated with any league, club, player or EA. Player ratings are based on public FC 27 ratings; skin tone, hair, beard, build and height follow public FC 26 data.

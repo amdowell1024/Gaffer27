@@ -8,11 +8,13 @@ const BOOTS = ["#f4f4f1", "#17171b", "#ff4d2e", "#ffd21f", "#24c26a", "#1e8bff",
 const SLEEVES = ["Short", "Long"], SOCKS = ["Up", "Low"];
 const CELES = ["Arms wide", "Knee slide", "Jump punch", "Sleeping", "Robot", "Salute"];
 
-/* Generic starting look for anyone nobody has edited: stable per player, not a likeness. */
+/* Appearance: your own edit first, then what the real man looks like (skin tone, hair, beard and build), then a made-up look. */
 function lookOf(p) {
   if (p.look) return p.look;
   let h = 0; for (const c of p.name) h = (h * 31 + c.charCodeAt(0)) >>> 0; const r = n => { h = (h * 1103515245 + 12345) >>> 0; return (h >>> 8) % n; };
-  return { skin: 1 + r(6), hair: 1 + r(p.age > 31 ? 4 : 11), hc: r(5), beard: [0, 0, 1, 1, 2, 3][r(6)], boots: r(10), sl: r(4) === 0 ? 1 : 0, so: 0, band: 0, glove: 0, build: r(5) - 2, cele: r(6) };
+  const x = { skin: [0, 1, 1, 2, 4, 5, 6][r(7)], hair: [1, 2, 2, 3, 3, 4, 10][r(7)], hc: r(4), beard: [0, 0, 1, 1, 2, 3][r(6)], boots: r(10), sl: r(5) === 0 ? 1 : 0, so: 0, band: 0, glove: 0, build: r(3) - 1, cele: r(6) };
+  const d = p.lk || (p.real && realOf(p) || [])[0]; if (d) { const n = i => parseInt(d[i], 36); x.skin = n(0); x.hair = n(1); x.hc = n(2); x.beard = n(3); x.build = n(4) - 2; }
+  return x;
 }
 const hexDist = (a, b) => { const f = h => [1, 3, 5].map(i => parseInt(h.substr(i, 2), 16)), x = f(a), y = f(b); return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]); };
 const lum = h => { const f = i => parseInt(h.substr(i, 2), 16); return (f(1) * .3 + f(3) * .59 + f(5) * .11) / 255; };
