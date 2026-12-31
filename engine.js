@@ -1852,6 +1852,31 @@ function trialists() { return S.intake && S.intake.club === S.mgr.club ? S.intak
 function signTrial(p) { const c = myClub(); p.trial = 0; p.club = c.key; p.u21 = true; p.ce = S.year + 4; p.joined = S.year; c.players.push(p.id); c.wb += p.wage; }
 /* How the coaches see him: a range, tighter with a better youth coach. */
 function potBand(p) { const e = Math.max(1, Math.round((22 - staffR("Youth Coach")) / 2.6)); return `${Math.max(p.ovr, p.pot - e - p.id % 2)} to ${Math.min(99, p.pot + e - 1 + p.id % 2)}`; }
+/* Takes the current season back to its first day with fresh fixtures and cup draws. Every squad stays exactly as it is now, signings and youngsters included. */
+function restartSeason() {
+  const m = S.mgr, year = seasonLabel(S.year), old = S.cups || {}, full = c => c && c.table && c.teams.length === 36, paid = k => full(old[k]) && old[k].teams.includes(m.club) ? COMPS[k].entry : 0, back = paid("UCL") + paid("UEL");
+  clearLow(); for (const p of Object.values(S.players)) if (p.trial) delete S.players[p.id];
+  m.twdl = m.twdl.map((x, i) => Math.max(0, x - m.swdl[i]));
+  for (const [id, ps] of Object.entries(m.pstats)) { const p = P(+id); if (!p || p.retired) continue; for (const [i, k] of ["apps", "goals", "assists"].entries()) ps[i] -= Math.min(ps[i], p.season[k]); if (!ps[0]) delete m.pstats[id]; }
+  for (const p of Object.values(S.players)) {
+    if (p.retired) continue; p.season = newStats(); p.form = []; p.cx = null; p.yu = null;
+    Object.assign(p, { fitness: 100, injury: 0, susp: 0, yc: 0, morale: Math.max(p.morale, 65) }); if (p.loan) { p.loan.a0 = 0; p.loan.md0 = 1; p.loan.fin = null; }
+  }
+  for (const c of Object.values(S.clubs)) { c.titles = c.titles.filter(t => !t.includes(year)); if (c.vac) c.vac = 1; } m.trophies = m.trophies.filter(t => !t.includes(year));
+  Object.assign(S, { md: 1, phase: "preseason", cupDue: false, offers: [], jobOffers: [], inbox: [], news: [], intake: null, warned: false, sackedFlag: false, unemployedMds: 0, u21: newU21() });
+  newSeasonSetup(false); m.conf = Math.max(60, m.conf);
+  if (back && m.club) myClub().balance -= back; // the entry fee is paid again by the new draw
+  if (S.year === START) drawCups(null);
+  else if (full(old.UCL) && full(old.UEL)) { // same clubs as before, new draw
+    S.cups = {}; S.cups.UCL = mkEuro("UCL", old.UCL.teams); S.cups.UEL = mkEuro("UEL", old.UEL.teams); for (const l of Object.keys(LEAGUES)) S.cups[l] = mkDom(l); cupWelcome();
+  } else { // last season's final tables are not kept: champions and your own finish are known, the rest go by reputation
+    const h = S.history[S.history.length - 1], q = {}; for (const l of Object.keys(LEAGUES)) {
+      const r = lgClubs(l).sort((a, b) => C(b).rep - C(a).rep), put = (k, i) => { const j = r.indexOf(k); if (j >= 0) { r.splice(j, 1); r.splice(i, 0, k); } }, ch = h && h.champs.find(x => x[0] === l);
+      if (ch) put(r.find(k => C(k).name === ch[1]), 0); if (h && h.user && h.user.pos && m.club && C(m.club).lg === l && h.user.club === C(m.club).name) put(m.club, Math.min(r.length, h.user.pos) - 1); q[l] = r;
+    } drawCups(q);
+  }
+  if (m.club) { const c = myClub(); msg("Season restarted", `${year} starts again from matchday 1.\nBoard objective: ${targetText(c.target)}.\nTransfer budget ${money(c.balance)}. The summer window is open until matchday 3.`, "board"); }
+}
 /* Brings older saves up to date. */
 function migrate() {
   S.v3 = 1; S.loans = S.loans || []; realData();
