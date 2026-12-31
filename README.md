@@ -15,6 +15,10 @@ Safari and the Home Screen app keep separate saves. Move a career between them w
 After the first load it also works offline.
 Matches are drawn sideways. Turn on Portrait Orientation Lock in Control Center and the picture never flips.
 
+## Seasons, cups and difficulty
+League football runs next to the Champions League, the Europa League (36-club league phase, play-offs, two-legged rounds, one final) and the national cups: FA Cup, Copa del Rey, Coppa Italia, DFB-Pokal and Coupe de France.
+**More > Difficulty** sets the career level (Relaxed to Brutal) and the level of playable matches separately.
+
 ## Desktop keys
 WASD or arrows move, K is A (shoot, slide tackle), J is B (pass, pressure), L is C (through or hold to lob, switch), Shift sprint, Space skill move, Esc pause.
 

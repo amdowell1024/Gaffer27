@@ -19,7 +19,7 @@ function lookOf(p) {
 const hexDist = (a, b) => { const f = h => [1, 3, 5].map(i => parseInt(h.substr(i, 2), 16)), x = f(a), y = f(b); return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]); };
 const lum = h => { const f = i => parseInt(h.substr(i, 2), 16); return (f(1) * .3 + f(3) * .59 + f(5) * .11) / 255; };
 const inkOn = h => lum(h) > .55 ? "#14161a" : "#ffffff";
-function kitOf(k) { const c = CLUBS[k]; if (c) return { a: c.col[0], b: c.col[1], s: c.col[2], pat: c.pat }; return { a: "#556677", b: "#ffffff", s: "#334455", pat: "plain" }; }
+function kitOf(k) { const c = clubLook(k); if (c) return { a: c.col[0], b: c.col[1], s: c.col[2], pat: c.pat }; return { a: "#556677", b: "#ffffff", s: "#334455", pat: "plain" }; }
 function matchKits(h, a) {
   const H = kitOf(h); let A = kitOf(a);
   if (hexDist(H.a, A.a) < 150 || (H.pat === "stripes" && hexDist(H.b, A.a) < 60)) { const o = [A.b, "#f5f5f0", "#1d2030", "#ffd93b"].sort((x, y) => Math.min(hexDist(y, H.a), hexDist(y, H.b) * 1.3) - Math.min(hexDist(x, H.a), hexDist(x, H.b) * 1.3))[0]; A = { a: o, b: A.a === o ? A.b : A.a, s: o, pat: "plain" }; }
@@ -168,7 +168,7 @@ class Rig {
     } else if (st === "down") still("down", 9);
     else if (st === "jump") { const c = C.jump, e = c.ev - .16 + (.5 - p.t) * 1.05; t.fill(0); y = this.add(t, c, 0, clamp(e, 0, c.T) * (c.n - 1) / c.T, 1); rate = 22; root = 1; act = "jump"; }
     else if (st === "cele") { const c = L.cele | 0; still("c" + c, 9); if (c === 2) { const h = Math.abs(Math.sin(time * 5.2 + i)); y += h * .34; root = 1; } if (c === 0) y += Math.abs(Math.sin(time * 5 + i)) * .03; if (c === 4 && Math.sin(time * 5) > 0) still("c4", 11, 1); }
-    else if (p.throwIn) still("throw", 10); else if (p.hold && A.sp < 3) still("hold", 12);
+    else if (p.throwIn || p.thr > 0) still("throw", p.thr > 0 ? 22 : 10); else if (p.hold && A.sp < 3) still("hold", 12);
     else if (p.kt < .5) { const c = p.big ? C.shoot : C.pass, e = c.ev - .045 + p.kt, v = clamp(1 - (p.kt - .24) / .2, 0, 1); if (v > 0) { t.fill(0); y = 0; loco(1 - v); y += this.add(t, c, o.left, clamp(e, 0, c.T) * (c.n - 1) / c.T, v); rate = 48; act = "kick"; } }
     else if (p.ready && A.sp < 2) still("crouch", 9);
     if (A.act !== act) { A.act = act === "" && A.act === "dive" ? "" : act; }
