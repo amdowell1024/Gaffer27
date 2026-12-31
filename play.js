@@ -219,7 +219,7 @@ function playMatch3D(m, o) {
       }
       if (sim.divots) { sim.divots.forEach(v => mud.kick(v)); sim.divots = null; } if (!paused) mud.tick(rep ? 0 : dt);
       { const F = sim.flag, on = F && !rep && sim.phase === "dead" && sim.t - F.t < 2.4; offA.visible = offB.visible = !!on; if (on) { offA.position.set(F.line, .052, 0); offB.position.set(F.x, .054, 0); } }
-      draw(clamp(acc * 60, 0, 1)); camera(paused ? 0 : dt); const near = gq > 2 && !set.flat && cam.position.y < 8; if (stad.nap[0].visible !== near) stad.nap.forEach(x => { x.visible = near; }); R.render(scene, cam); // standing blades only where the camera is low enough to see them if (fr++ % 6 === 0) hud();
+      draw(clamp(acc * 60, 0, 1)); camera(paused ? 0 : dt); const near = gq > 2 && !set.flat && cam.position.y < 8; if (stad.nap[0].visible !== near) stad.nap.forEach(x => { x.visible = near; }); R.render(scene, cam); if (fr++ % 6 === 0) hud();
       // hold the frame rate: step the graphics down if the phone can't keep up
       if (!paused) { if (dt > .0215) slow++; if (++n === 150) { if (slow > 60 && gq > 0 && !window.__noauto) { if (gq > 2 && !set.flat) set.flat = true; else gq--; set.gq = gq; dpr = quality(); scene.traverse(x => { if (x.material) x.material.needsUpdate = true; }); fit(); } n = slow = 0; } }
     };
