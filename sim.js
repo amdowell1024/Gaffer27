@@ -80,6 +80,7 @@ class MatchSim {
       hea: q(p.a[7]) + (tr.includes("Aerial") ? 5 : 0), keep: slot === "GK" ? q(p.a[8] * (p.positions[0] === "GK" ? 1 : .6)) + (tr.includes("Shot stopper") ? 3 : 0) : 10, ht: p.ht || 180,
       skill: 0, call: 0,
     });
+    a.ma = 74 + (a.ht - 180) * .75 + (a.phy - 72) * .4; // weight in kilos, for collisions
     a.top = 5.5 + (a.pac - 40) * .034; // jog-run speed; sprint adds 30%
   }
   sync() { // pick up substitutions, reds and tactical changes made in the engine
@@ -142,7 +143,7 @@ class MatchSim {
     tk.f = Math.atan2(type === "corner" ? 0.001 : d, type === "corner" || type === "throw" ? -Math.sign(z) : 0);
     for (const a of this.all) if (a !== tk) a.f = Math.atan2(b.x - a.x, b.z - a.z);
     this.taker = tk; b.own = tk; tk.spot = [tk.x, tk.z, tk.f];
-    if (soft) { this.live = false; for (const [a, v] of from) { a.x = v[0]; a.z = v[1]; a.f = v[2]; a.vx = v[3]; a.vz = v[4]; a.speed = v[5]; if (v[6] === "down" || v[6] === "slide" || v[6] === "dive") { a.state = v[6]; a.t = Math.min(v[7], .5); } } tk.state = "run"; }
+    if (soft) { this.live = false; for (const [a, v] of from) { a.x = v[0]; a.z = v[1]; a.f = v[2]; a.vx = v[3]; a.vz = v[4]; a.speed = v[5]; if (v[6] === "down" || v[6] === "slide" || v[6] === "dive" || v[6] === "fall") { a.state = v[6]; a.t = Math.min(v[7], .5); } } tk.state = "run"; }
     if (si === this.us && this.mode === "team") this.uc = tk; else if (this.mode === "team" && this.us >= 0) this.uc = this.nearest(this.us, b.x, b.z, true);
     else if (this.mode === "one") this.uc = this.ag[this.us].find(a => a.id === this.lock) || null;
     this.aiKick = type === "pen" ? 1.4 : type === "corner" || type === "fk" ? 1.1 : .55 + rnd() * .5;
@@ -178,12 +179,13 @@ class MatchSim {
       if (this.clock > this.half * 45 && this.endCheck()) return;
     }
     if (this.uc && this.us >= 0) this.ctrlT[this.uc.id] = (this.ctrlT[this.uc.id] || 0) + dt;
+    if (this.uc && this.us >= 0 && this.mode === "team" && this.uc.state === "fall" && this.uc.t < 1.1 && !this.so) { const u = this.ag[this.us].filter(a => !a.gk && a.state === "run").sort((p, q) => this.defScore(p) - this.defScore(q))[0]; if (u) this.uc = u; } // while your man gets up, control moves to the next one
     this.control(dt);
     if (this.phase !== "play") return;
     this.offLine = [this.lastLine(0), this.lastLine(1)];
     this.assign();
     for (const a of this.all) this.act(a, dt);
-    if (this.phase === "play") this.physics(dt);
+    this.collide(dt); if (this.phase === "play") this.physics(dt); this.watchOff();
     if (this.so && this.phase === "play") { this.soT += dt; if (this.soT > 3.2 || (this.ball.own && this.ball.own.gk)) this.soEnd(false); }
   }
   endCheck() {
@@ -285,9 +287,19 @@ class MatchSim {
     for (const o of this.opp(a.si)) { const e = hyp(o.x - a.x, o.z - a.z); if (e < 2.4 && Math.abs(angDiff(an, Math.atan2(o.x - a.x, o.z - a.z))) * e > .55) b.tried.add(o); } // the passer plays it past a man beside him
     this.target = t || null; b.kind = type; this.passer = a; this.stat[a.si].pass++; if (set) b.off = set === "throw" || set === "corner" || set === "goalkick" ? null : b.off;
   }
+  /* Offside is judged the moment a team-mate plays the ball: beyond the second-last defender, the ball and halfway. Level is onside. */
   markOff(a) {
-    const b = this.ball, d = this.dir[a.si]; b.off = null; if (!this.offs) return;
-    const line = Math.max(this.lastLine(a.si), b.x * d, 0) + .35; b.off = new Set(this.ag[a.si].filter(o => o !== a && o.x * d > line));
+    const b = this.ball, d = this.dir[a.si]; b.off = null; if (!this.offs || this.so) return;
+    const line = Math.max(this.lastLine(a.si), b.x * d, 0), m = this.ag[a.si].filter(o => o !== a && o.x * d > line + .12);
+    if (m.length) b.off = new Map(m.map(o => [o, { line: line * d, x: o.x, z: o.z }]));
+  }
+  /* The flag also goes up when an offside man goes for the ball without touching it, unless an onside team-mate gets there first. */
+  watchOff() {
+    const b = this.ball; if (!b.off || b.own || b.kt < .12 || this.phase !== "play") return;
+    for (const a of b.off.keys()) {
+      const L = hyp(a.x - b.x, a.z - b.z); if (L > 1.9 || b.y > 2.6 || (this.target !== a && this.chase[a.si] !== a)) continue;
+      if (this.ag[a.si].some(o => o !== a && !b.off.has(o) && hyp(o.x - b.x, o.z - b.z) < L)) continue; this.isOff(a); return;
+    }
   }
   shoot(a, st, pw) {
     const b = this.ball; if (b.own !== a) return; const d = this.dir[a.si], set = this.phase === "set" ? this.set.type : null, gk = this.gkOf(1 - a.si); pw = pw == null ? .5 : clamp(pw, 0, 1);
@@ -299,13 +311,13 @@ class MatchSim {
     const ez = gauss(0, (.42 + dist * .075) * q * (1 + body * .22)), ey = gauss(0, (.2 + dist * .036) * q * (1 + Math.max(0, pw - .82) * 4));
     const tz = az + ez, ty = Math.max(.1, ay + Math.abs(ey) * (rnd() < .68 ? 1 : -1)), v = clamp(20 + pw * 11 + (a.sho - 70) * .08 + (a.phy - 70) * .03, 17, 34);
     const x = d * HL - b.x, z = tz - b.z, L = hyp(x, z), T = L / (v * .93);
-    b.off = null; this.release(a); a.big = true; a.f = Math.atan2(x, z);
+    if (set === "pen") b.off = null; else this.markOff(a); this.release(a); a.big = true; a.f = Math.atan2(x, z);
     b.y = Math.max(b.y, .15); if (Math.abs(b.z) > 3 && dist > 13) b.spin = -Math.sign(z) * d * ru(0, 5.5) * (a.sho / 85); b.lift = pw > .6 && dist > 18 ? -ru(0, 2.5) : 0; launch(b, d * HL, ty, tz, T); b.kind = "shot"; b.shot = { a, si: a.si, t: 0, tz, ty, dist };
     this.m.sides[a.si].shots++; this.target = null; this.sfx = "shot";
     for (const o of this.opp(a.si)) if (o.gk) { o.react = Math.max(.05, .3 - o.keep * .0024 + gauss(0, .03)); o.guess = set === "pen" ? (rnd() < .5 + (o.keep - 75) * .006 ? Math.sign(tz) * 2.3 : [-2.3, 0, 2.3][ri(0, 2)]) : null; }
   }
   header(a, atGoal, tx, tz, clear) {
-    const b = this.ball, d = this.dir[a.si]; b.last = a; b.tried = new Set([a]); b.kt = 0; a.kt = 0; a.state = "jump"; a.t = .5; this.sfx = "kick"; b.off = null;
+    const b = this.ball, d = this.dir[a.si]; b.last = a; b.tried = new Set([a]); b.kt = 0; a.kt = 0; a.state = "jump"; a.t = .5; this.sfx = "kick"; this.markOff(a);
     if (atGoal) { const dist = hyp(d * HL - b.x, b.z), q = 1.9 - a.hea * .012, z = ru(-2.8, 2.8) + gauss(0, .25 + dist * .1 * q), y = Math.max(.2, 1.1 + gauss(0, .3 + dist * .07 * q)), v = 13 + a.hea * .05, T = hyp(d * HL - b.x, z - b.z) / v; b.spin = b.lift = 0; launch(b, d * HL, y, z, T); b.kind = "shot"; b.shot = { a, si: a.si, t: 0, tz: z, ty: y, dist, head: 1 }; this.m.sides[a.si].shots++; this.target = null; for (const o of this.opp(a.si)) if (o.gk) { o.react = .24 - o.keep * .001; o.guess = null; } }
     else { // a clearance goes high and long, a pass is nodded down to the man's feet
       const L = hyp(tx - b.x, tz - b.z) || 1, er = (1.35 - a.hea * .009) * L * .16, far = clear === true; b.spin = b.lift = 0; b.hc = (b.hc || 0) + 1;
@@ -324,12 +336,14 @@ class MatchSim {
     if (this.hands(a)) return;
     const behind = Math.abs(angDiff(a.f, Math.atan2(a.x - o.x, a.z - o.z))) < .9; o.cd = .75;
     if (rnd() < this.beat(o, a, .42, behind)) this.win(o, a, .68);
-    else { o.vx *= .3; o.vz *= .3; if (rnd() < (behind ? .2 : .07)) this.foul(o, a, behind ? .28 : .1); }
+    else { const L = hyp(a.x - o.x, a.z - o.z) || 1; this.knock(a, (a.x - o.x) / L, (a.z - o.z) / L, .5 + rnd() * .5, o); this.knock(o, a.vx * .06, a.vz * .06, 1); o.stum = Math.max(o.stum || 0, .4); o.vx *= .55; o.vz *= .55; if (rnd() < (behind ? .2 : .07)) this.foul(o, a, behind ? .28 : .1); }
   }
   win(o, a, clean) {
     const b = this.ball; this.stat[o.si].tack++; this.R(o, .06); this.R(a, -.03); a.cd = .5; a.think = .5; this.sfx = "kick"; b.last = o; b.shot = null; this.passer = null; b.off = null; this.target = null;
+    const dx = a.x - o.x, dz = a.z - o.z, L = hyp(dx, dz) || 1, nx = dx / L, nz = dz / L, rv = Math.max(0, (o.vx - a.vx) * nx + (o.vz - a.vz) * nz), sl = o.state === "slide";
+    if (b.own === a) b.own = null; if (sl && rnd() < .62) { this.knock(a, nx, nz, .8, o); this.fall(a, nx, nz); } else this.knock(a, nx, nz, .7 + rv * .32 + Math.max(0, o.phy - a.phy) * .03 + rnd() * .7, o); if (!sl) this.knock(o, -nx, -nz, .5 + rv * .15); this.sfx = "tackle"; this.divot(b.x, b.z, o.vx, o.vz, sl ? 8 : 4);
     if (rnd() < clean) { b.own = o; o.think = .3; o.got = this.t; o.wait = 1.2; o.feet = false; b.hc = 0; this.poss = o.si; }
-    else { b.own = null; b.kt = 0; b.tried = new Set([a]); const t = Math.atan2(o.vx, o.vz) + gauss(0, .7), v = ru(4, 8); b.vx = Math.sin(t) * v; b.vz = Math.cos(t) * v; b.vy = 1; b.kind = "loose"; }
+    else { b.own = null; b.kt = 0; b.tried = new Set([a]); const t = Math.atan2(o.vx, o.vz) + gauss(0, .7), v = ru(4, 8); this.markOff(o); b.vx = Math.sin(t) * v; b.vz = Math.cos(t) * v; b.vy = 1; b.kind = "loose"; }
   }
   slide(o) { if (o.state !== "run" || o.cd > 0) return; o.state = "slide"; o.t = .75; o.cd = 1.3; o.hit = false; const b = this.ball, dx = b.x + b.vx * .15 - o.x, dz = b.z + b.vz * .15 - o.z, L = hyp(dx, dz) || 1; if (L < 6) o.f = Math.atan2(dx, dz); const v = Math.max(8, o.speed * 1.15); o.vx = Math.sin(o.f) * v; o.vz = Math.cos(o.f) * v; }
   slideHit(o) {
@@ -343,7 +357,7 @@ class MatchSim {
     else if (da < 1.4 && rnd() < (behind ? .85 : .55)) this.foul(o, a, behind ? .55 : .3, behind ? .06 : .015);
   }
   foul(o, a, yel, red) {
-    const b = this.ball, side = this.m.sides[o.si], n = P(o.id).name; this.stat[o.si].fouls++; a.state = "down"; a.t = 1.1; this.R(o, -.08); this.sfx = "whistle";
+    const b = this.ball, side = this.m.sides[o.si], n = P(o.id).name; this.stat[o.si].fouls++; { const L = hyp(a.x - o.x, a.z - o.z) || 1; if (a.state === "run") a.vx += (a.x - o.x) / L * 1.2, a.vz += (a.z - o.z) / L * 1.2; this.fall(a, (a.x - o.x) / L, (a.z - o.z) / L); this.bump = 3; } this.R(o, -.08); this.sfx = "whistle";
     const pen = this.inBox(b.x, b.z, o.si);
     let txt = `Foul by ${n}`;
     if (rnd() < (red || 0)) { txt = `Red card! ${n} is sent off`; this.red(o, 3); this.say(txt, "red", o.si); }
@@ -406,48 +420,96 @@ class MatchSim {
 
   // ------------------------------------------------------------ one agent, one step
   coast(a, dt) {
-    if (a.state !== "run") { a.t -= dt; if (a.t <= 0) a.state = "run"; }
+    this.sway(a, dt); if (a.state !== "run") { a.t -= dt; if (a.state !== "cele" && a.t <= 0) this.rise(a); else if (a.t <= 0) a.state = "run"; }
     if (this.phase === "goal" && this.cele && a.si === this.cele.si && !a.gk) {
       const s = this.cele.a; if (a === s) { const tx = this.dir[a.si] * (HL - 5), tz = Math.sign(a.z || 1) * (HW - 5); if (hyp(tx - a.x, tz - a.z) > 3 && this.dt > 1.9) { this.go(a, tx, tz, .9, dt); return; } a.state = "cele"; a.t = .2; a.f = 0; }
       else if (hyp(s.x - a.x, s.z - a.z) > 2.4) { this.go(a, s.x, s.z, .95, dt); return; } else { a.state = "cele"; a.t = .2; a.f = Math.atan2(s.x - a.x, s.z - a.z); }
     }
-    a.vx *= Math.exp(-3 * dt); a.vz *= Math.exp(-3 * dt); a.x += a.vx * dt; a.z += a.vz * dt; a.speed = hyp(a.vx, a.vz); a.kt += dt; a.ph += a.speed * dt * 1.9;
+    if (a.state === "run") { a.eye = null; this.drive(a, a.vx * .8, a.vz * .8, dt, false); return; } const k = Math.exp(-2.6 * dt); a.vx *= k; a.vz *= k; a.x += a.vx * dt; a.z += a.vz * dt; a.speed = hyp(a.vx, a.vz); a.kt += dt;
   }
   moveSet(dt) {
     for (const a of this.all) {
-      if (a.state !== "run") { a.t -= dt; a.kt += dt; if (a.t <= 0) { a.state = a.state === "slide" || a.state === "dive" ? "down" : "run"; if (a.state === "down") a.t = .45; } continue; }
+      this.sway(a, dt); a.eye = Math.atan2(this.set.x - a.x, this.set.z - a.z); if (a.state !== "run") { a.t -= dt; a.kt += dt; this.rise(a); continue; }
       if (a === this.taker) { if (!this.live) continue; const k = 1 - Math.exp(-10 * dt); a.kt += dt; a.x += (a.spot[0] - a.x) * k; a.z += (a.spot[1] - a.z) * k; if (a !== this.uc) a.f += angDiff(a.f, a.spot[2]) * k; a.vx = a.vz = a.speed = 0; continue; }
       if (this.set.type === "corner" || this.set.type === "pen" || this.set.type === "kickoff" || a.hold) { a.speed = 0; continue; }
       if (a === this.uc && hyp(this.inp.x, this.inp.z) > .2) { this.go(a, a.x + this.inp.x * 5, a.z + this.inp.z * 5, .8, dt); continue; }
-      const t = this.shape(a), R = this.set.type === "throw" ? 3 : 9.3; if (a.si !== this.set.si && hyp(t[0] - this.set.x, t[1] - this.set.z) < R) { const e = hyp(a.x - this.set.x, a.z - this.set.z) || 1; if (e < R - .2 && !a.gk) this.go(a, this.set.x + (a.x - this.set.x) / e * R, clamp(this.set.z + (a.z - this.set.z) / e * R, -HW, HW), .8, dt); else { a.speed = 0; a.f += angDiff(a.f, Math.atan2(this.set.x - a.x, this.set.z - a.z)) * dt * 5; } continue; }
-      const L = hyp(t[0] - a.x, t[1] - a.z); if (L > 1.2) this.go(a, t[0], t[1], L > 8 ? .95 : .6, dt); else { a.speed *= .8; a.f += angDiff(a.f, Math.atan2(this.set.x - a.x, this.set.z - a.z)) * dt * 5; }
+      const t = this.shape(a), R = this.set.type === "throw" ? 3 : 9.3; if (a.si !== this.set.si && hyp(t[0] - this.set.x, t[1] - this.set.z) < R) { const e = hyp(a.x - this.set.x, a.z - this.set.z) || 1; if (e < R - .2 && !a.gk) this.go(a, this.set.x + (a.x - this.set.x) / e * R, clamp(this.set.z + (a.z - this.set.z) / e * R, -HW, HW), .8, dt); else this.halt(a, dt); continue; }
+      const L = hyp(t[0] - a.x, t[1] - a.z); if (L > 1.2) this.go(a, t[0], t[1], L > 8 ? .95 : .6, dt); else this.halt(a, dt);
     }
   }
+  /* Boots grip the turf only so well: a man needs a few strides to reach top speed, digs in to stop and slows to turn. */
+  drive(a, wx, wz, dt, me) {
+    const s = hyp(a.vx, a.vz), K = me ? 13 : 9, ax = (wx - a.vx) * K, az = (wz - a.vz) * K, pc = .82 + a.pac * .0024; let hx, hz;
+    if (s > .5) { hx = a.vx / s; hz = a.vz / s; } else { const l = hyp(ax, az) || 1; hx = ax / l; hz = az / l; }
+    const stum = a.stum > 0 ? .45 : 1, fast = clamp(s / (a.top * 1.35), 0, 1); let al = ax * hx + az * hz, la = ax * -hz + az * hx;
+    al = clamp(al, -(me ? 19 : 13) * stum, (me ? 14 : 10.5) * pc * stum * (1 - .72 * fast)); const lm = (me ? 18 : 12.5) * stum * (.9 + a.dri * .0014); la = clamp(la, -lm, lm);
+    a.vx += (hx * al - hz * la) * dt; a.vz += (hz * al + hx * la) * dt; a.x = clamp(a.x + a.vx * dt, -HL - 3, HL + 3); a.z = clamp(a.z + a.vz * dt, -HW - 3, HW + 3); a.speed = hyp(a.vx, a.vz); a.kt += dt;
+    // square up to the ball at low speed, otherwise face the way he runs
+    let f = null, w = 11; if (a.speed > .5) f = Math.atan2(a.vx, a.vz); if (a.eye != null && a.speed < 3.3 && this.ball.own !== a) { const q = a.eye; if (f == null || a.speed < 2.6 || Math.abs(angDiff(q, f)) < 2.2) { f = q; w = 7; } }
+    if (f != null) { const t = angDiff(a.f, f) * (1 - Math.exp((me ? -16 : -w) * dt)), lim = 11 * dt; a.f += clamp(t, -lim, lim); }
+  }
+  halt(a, dt) { this.drive(a, 0, 0, dt, a === this.uc && this.us >= 0); }
   go(a, tx, tz, eff, dt, stop) { // steer towards a point; eff 0..1 jog, >1 sprint
-    const dx = tx - a.x, dz = tz - a.z, L = hyp(dx, dz); let v = a.top * (eff > 1 ? 1 + (eff - 1) * (.35 + a.st * .65) : eff) * (.86 + .14 * a.st);
-    if (stop !== false && L < 2.2) v *= L / 2.2; const ux = L > .01 ? dx / L : 0, uz = L > .01 ? dz / L : 0, me = a === this.uc && this.us >= 0, k = 1 - Math.exp(-(5.4 + a.pac * .02) * (me ? 1.75 : 1) * dt);
-    a.vx += (ux * v - a.vx) * k; a.vz += (uz * v - a.vz) * k; a.x += a.vx * dt; a.z += a.vz * dt; a.speed = hyp(a.vx, a.vz);
-    a.x = clamp(a.x, -HL - 3, HL + 3); a.z = clamp(a.z, -HW - 3, HW + 3);
-    if (a.speed > .6) a.f += angDiff(a.f, Math.atan2(a.vx, a.vz)) * (1 - Math.exp((me ? -17 : -11) * dt)); a.ph += a.speed * dt * 1.9; a.kt += dt;
+    const dx = tx - a.x, dz = tz - a.z, L = hyp(dx, dz), me = a === this.uc && this.us >= 0; let v = a.top * (eff > 1 ? 1 + (eff - 1) * (.35 + a.st * .65) : eff) * (.86 + .14 * a.st) * (a.stum > 0 ? .72 : 1);
+    if (stop !== false) { v = Math.min(v, Math.sqrt(13 * L), L * 3.2); if (L < (a.speed < .4 ? .8 : .25) && eff < 1.15) v = 0; }
+    const ux = L > .01 ? dx / L : 0, uz = L > .01 ? dz / L : 0; this.drive(a, ux * v, uz * v, dt, me);
     if (eff > 1.05) a.st = Math.max(.25, a.st - dt * 45 / this.halfSecs * .0125 * (me ? .6 : 1) * (1.7 - a.sta * .009)); else a.st = Math.min(1, a.st + dt * 45 / this.halfSecs * .0009);
   }
+
+  // ------------------------------------------------------------ body contact
+  /* A blow of dv metres per second. The body tips and rights itself; past what his strength and balance can take, he stumbles or goes over. */
+  knock(a, nx, nz, dv, o) {
+    a.vx += nx * dv; a.vz += nz * dv; a.hx = (a.hx || 0) + nx * dv * 1.5; a.hz = (a.hz || 0) + nz * dv * 1.5; if (a.state !== "run") return 0;
+    const pw = dv * (1.72 - a.phy * .009) * (a.speed > 6 ? 1.15 : 1); if (o && dv > 1.1) { this.sfx = this.sfx || "thud"; this.bump = Math.max(this.bump || 0, dv); }
+    if (pw > 4.4 && !a.gk) { this.fall(a, nx, nz); return 2; } if (pw > 1.25) { a.stum = Math.max(a.stum || 0, .22 + pw * .1); return 1; } return 0;
+  }
+  /* Off his feet: he keeps his momentum, tumbles, slides and has to get up again. */
+  fall(a, nx, nz) {
+    const b = this.ball; if (a.state === "fall") return; const s = hyp(a.vx, a.vz), wx = nx * 2.2 + a.vx * .55, wz = nz * 2.2 + a.vz * .55; a.state = "fall"; a.t = 1.3; a.dv = Math.atan2(wx, wz); a.dy = s > 5 ? (rnd() < .5 ? 1 : -1) : 0; a.skill = 0; a.stum = 0; this.divot(a.x, a.z, a.vx, a.vz, 7);
+    if (b.own === a) { b.own = null; b.last = a; b.off = null; b.kt = 0; b.tried = new Set([a]); b.kind = "loose"; b.shot = null; this.target = null; this.passer = null; b.vx = a.vx * .7 + ru(-1.5, 1.5); b.vz = a.vz * .7 + ru(-1.5, 1.5); b.vy = .6; }
+  }
+  divot(x, z, vx, vz, n) { (this.divots = this.divots || []).push([x, z, vx, vz, n]); if (this.divots.length > 8) this.divots.shift(); }
+  sway(a, dt) { // the spring that brings a jolted body upright again
+    if (!a.hx && !a.hz && !a.bx && !a.bz) return; a.bx = a.bx || 0; a.bz = a.bz || 0; a.hx = (a.hx || 0) + (-95 * a.bx - 9.5 * (a.hx || 0)) * dt; a.hz = (a.hz || 0) + (-95 * a.bz - 9.5 * (a.hz || 0)) * dt; a.bx = clamp(a.bx + a.hx * dt, -.7, .7); a.bz = clamp(a.bz + a.hz * dt, -.7, .7);
+    if (Math.abs(a.bx) + Math.abs(a.bz) + Math.abs(a.hx) + Math.abs(a.hz) < .004) a.bx = a.bz = a.hx = a.hz = 0;
+  }
+  /* Nobody runs through anybody. Bodies meet with their weight and speed, share the momentum and shove each other off line. */
+  collide(dt) {
+    const A = this.all, b = this.ball, play = this.phase === "play" && !this.so;
+    for (const a of A) { this.sway(a, dt); if (a.stum > 0) a.stum -= dt; }
+    for (let i = 0; i < A.length; i++) for (let j = i + 1; j < A.length; j++) {
+      const p = A[i], q = A[j]; let x = q.x - p.x, z = q.z - p.z; if (x > 1 || x < -1 || z > 1 || z < -1) continue; const low = p.state !== "run" && p.state !== "jump" || q.state !== "run" && q.state !== "jump", R = low ? .5 : .66; let L = hyp(x, z); if (L >= R) continue; if (L < .01) { x = .01; L = .01; }
+      const nx = x / L, nz = z / L, mp = p.ma, mq = q.ma, M = mp + mq, over = (R - L) * (low ? .15 : .5), fp = p.gk && b.own === p ? 0 : mq / M, fq = q.gk && b.own === q ? 0 : mp / M;
+      p.x -= nx * over * fp; p.z -= nz * over * fp; q.x += nx * over * fq; q.z += nz * over * fq; if (low || !play) continue;
+      const vn = (q.vx - p.vx) * nx + (q.vz - p.vz) * nz; if (vn > -.35) continue; const duel = b.own === p || b.own === q || (!b.own && this.chase && (this.chase[p.si] === p || this.chase[q.si] === q)), J = -(duel ? 1.12 : .5) * vn; // away from the ball men check their stride
+      if (p.si === q.si) { p.vx -= nx * J * fp * .6; p.vz -= nz * J * fp * .6; q.vx += nx * J * fq * .6; q.vz += nz * J * fq * .6; continue; }
+      const own = b.own, first = this.t - (p.hitT && p.hitT.get(q) || -9) > .5; if (first) (p.hitT = p.hitT || new WeakMap()).set(q, this.t); const dp = J * fp, dq = J * fq, k = first ? 1 : .25;
+      const e1 = this.knock(p, -nx, -nz, dp * k, q), e2 = this.knock(q, nx, nz, dq * k, p); if (!first) continue;
+      // a barge on the man with the ball can jolt it loose; from behind it is a free kick
+      for (const [v, o, e, hit] of [[p, q, e1, dp], [q, p, e2, dq]]) if (own === v && !v.gk) {
+        const back = Math.abs(angDiff(v.f, Math.atan2(v.x - o.x, v.z - o.z))) < .75, fast = o.vx * (v.x - o.x) + o.vz * (v.z - o.z) > 0; if (e === 2 && back && fast && rnd() < .7) { this.foul(o, v, .12); return; }
+        if (e === 1 && hit > 1.7 && rnd() < .16 + (o.phy - v.phy) * .006 - (v === this.uc && this.us >= 0 ? .08 : 0)) this.loose(v);
+      }
+    }
+  }
+  rise(a) { if (a.t > 0) return; a.state = a.state === "slide" || a.state === "dive" || a.state === "fall" ? "down" : "run"; if (a.state === "down") a.t = .45; a.speed = hyp(a.vx, a.vz); }
   act(a, dt) {
-    const b = this.ball; a.cd -= dt; a.skCd = (a.skCd || 0) - dt; if (a.skill > 0) a.skill -= dt; if (a.call > 0) a.call -= dt; if (a.thr > 0) a.thr -= dt; if (a.firstT > 0) a.firstT -= dt; else a.first = null; a.runT -= dt;
+    const b = this.ball; a.cd -= dt; a.eye = null; a.skCd = (a.skCd || 0) - dt; if (a.skill > 0) a.skill -= dt; if (a.call > 0) a.call -= dt; if (a.thr > 0) a.thr -= dt; if (a.firstT > 0) a.firstT -= dt; else a.first = null; a.runT -= dt;
     if (a.state !== "run") {
       a.t -= dt; a.kt += dt;
-      if (a.state === "slide") { a.vx *= Math.exp(-1.7 * dt); a.vz *= Math.exp(-1.7 * dt); a.x += a.vx * dt; a.z += a.vz * dt; if (a.t > .15) this.slideHit(a); }
+      if (a.state === "slide") { if (rnd() < dt * 22) this.divot(a.x + Math.sin(a.f) * .7, a.z + Math.cos(a.f) * .7, a.vx, a.vz, 2); a.vx *= Math.exp(-1.7 * dt); a.vz *= Math.exp(-1.7 * dt); a.x += a.vx * dt; a.z += a.vz * dt; if (a.t > .15) this.slideHit(a); }
       else if (a.state === "dive") { a.x += a.vx * dt; a.z += a.vz * dt; a.vz *= Math.exp(-2.4 * dt); }
-      else { a.vx *= Math.exp(-4 * dt); a.vz *= Math.exp(-4 * dt); a.x += a.vx * dt; a.z += a.vz * dt; }
-      if (a.t <= 0) { a.state = a.state === "slide" || a.state === "dive" ? "down" : "run"; if (a.state === "down") a.t = .45; }
+      else { const k = Math.exp(-(a.state === "fall" ? 2.4 : a.state === "jump" ? .8 : 5) * dt); a.vx *= k; a.vz *= k; a.x += a.vx * dt; a.z += a.vz * dt; }
+      this.rise(a);
       return;
     }
     if (this.so && a !== this.soT0 && !a.gk) { a.speed = 0; return; }
     const mine = a === this.uc && this.us >= 0, I = this.inp, mag = Math.min(1, hyp(I.x, I.z));
     if (b.own === a) {
       if (mine) {
-        if (a.gk) { a.think -= dt; if (mag > .2) this.go(a, a.x + I.x * 4, a.z + I.z * 4, .7, dt, false); else a.speed *= .8; if (this.t - a.got > 5) this.aiBall(a, dt, true); this.dribble(a, dt); return; }
+        if (a.gk) { a.think -= dt; if (mag > .2) this.go(a, a.x + I.x * 4, a.z + I.z * 4, .7, dt, false); else this.halt(a, dt); if (this.t - a.got > 5) this.aiBall(a, dt, true); this.dribble(a, dt); return; }
         if (mag > .15) this.go(a, a.x + I.x / mag * 6, a.z + I.z / mag * 6, (I.sprint ? 1.27 : .55 + mag * .4) * (.9 + a.dri * .0009) * (a.skill > 0 ? 1.12 : 1), dt, false);
-        else { a.vx *= Math.exp(-7 * dt); a.vz *= Math.exp(-7 * dt); a.x += a.vx * dt; a.z += a.vz * dt; a.speed = hyp(a.vx, a.vz); a.kt += dt; }
+        else this.halt(a, dt);
       } else this.aiBall(a, dt);
       if (b.own === a) this.dribble(a, dt); return;
     }
@@ -459,7 +521,7 @@ class MatchSim {
       if (I.press && !b.own) { const t = this.meet(a); this.go(a, t[0], t[1], 1.27, dt, false); return; }
       if (mag > .15) { let tx = a.x + I.x / mag * 6, tz = a.z + I.z / mag * 6; if (ch && !b.own) { const t = this.meet(a), L = hyp(t[0] - a.x, t[1] - a.z) || 1; if (L < 9) { tx = lerp(tx, a.x + (t[0] - a.x) / L * 6, L < 4 ? .75 : .55); tz = lerp(tz, a.z + (t[1] - a.z) / L * 6, L < 4 ? .75 : .55); } } this.go(a, tx, tz, I.sprint ? 1.3 : .55 + mag * .45, dt, false); return; }
       if (ch && !b.own) { const t = this.meet(a); this.go(a, t[0], t[1], 1.15, dt); return; }
-      if (this.mode === "one") { a.vx *= Math.exp(-6 * dt); a.vz *= Math.exp(-6 * dt); a.x += a.vx * dt; a.z += a.vz * dt; a.speed = hyp(a.vx, a.vz); a.kt += dt; a.f += angDiff(a.f, Math.atan2(b.x - a.x, b.z - a.z)) * dt * 5; return; }
+      if (this.mode === "one") { a.eye = Math.atan2(b.x - a.x, b.z - a.z); this.halt(a, dt); return; }
     }
     if (a.gk) return this.keeper(a, dt);
     this.offBall(a, dt);
@@ -482,7 +544,7 @@ class MatchSim {
     if (a.think <= 0 || force) {
       a.think = ru(.2, .42) - kk * .03; const pr = this.pressure(a), X = this.xg(a); let best = null, bs = -9;
       // shoot
-      if (!a.gk) { const ln = this.laneRisk(a, d * HL, a.z * .1, a.si, 40, true), dg = hyp(d * HL - a.x, a.z); let s = .26 + X * 8 * (1 - ln * .45) + a.shy * .3 + (a.sho - 75) * .006 + t.m * .03 - (dg > 29 ? 1.6 : dg > 25 ? .3 : 0) + gauss(0, .1); if (dg < 9 && Math.abs(a.z) < 7) s += .5; if (s > bs) { bs = s; best = ["shoot"]; } }
+      if (!a.gk) { const ln = this.laneRisk(a, d * HL, a.z * .1, a.si, 40, true), dg = hyp(d * HL - a.x, a.z); let s = .3 + X * 8 * (1 - ln * .45) + a.shy * .3 + (a.sho - 75) * .006 + t.m * .03 - (dg > 29 ? 1.6 : dg > 25 ? .3 : 0) + gauss(0, .1); if (dg < 9 && Math.abs(a.z) < 7) s += .5; if (s > bs) { bs = s; best = ["shoot"]; } }
       // pass
       for (const m of this.ag[a.si]) {
         if (m === a) continue; const L = hyp(m.x - a.x, m.z - a.z); if (L < 4 || L > 44) continue;
@@ -512,7 +574,7 @@ class MatchSim {
   offBall(a, dt) {
     const b = this.ball, i = a.si, d = this.dir[i], tac = this.m.sides[i].tactic, own = b.own, kk = i !== this.us && this.us >= 0 ? this.k : 0;
     if (!own && this.chase[i] === a) { const t = this.meet(a); this.go(a, t[0], t[1], this.target === a && this.reach(a) > hyp(t[0] - a.x, t[1] - a.z) / a.top + .3 ? .85 : 1.25, dt); return; }
-    let [tx, tz] = this.shape(a);
+    let [tx, tz] = this.shape(a); if (hyp(a.x - b.x, a.z - b.z) < 32) a.eye = Math.atan2(b.x - a.x, b.z - a.z);
     if (own && own.si !== i) {
       const L = hyp(a.x - b.x, a.z - b.z), goal = -d * HL, bd = b.x * d;
       const zone = tac.p > 0 ? 50 : tac.p < 0 ? -6 : 16;
@@ -532,6 +594,7 @@ class MatchSim {
     if (own && own.si === i) {
       const line = this.offLine[i], prog = own.x * d;
       if (a.runT <= 0 && a.ax > -.3 && !this.so) { const p = (.12 + a.run * .5 + tac.m * .03 + (a.ax > .6 ? .06 : 0)) * dt; if (rnd() < p && prog > -18 && Math.abs(line - a.x * d) < 12) { a.runT = ru(1.2, 2.1); a.runZ = a.z * .75 + ru(-3, 3); } }
+      if (a.runT > 0 && this.offs && a.x * d > Math.max(line, prog) + .9) a.runT = 0; // gone too early: check back into line
       if (a.runT > 0) { this.go(a, clamp(a.x + d * 9, -HL + 3, HL - 3), a.runZ == null ? a.z : a.runZ, 1.27, dt, false); return; }
       if (a.ax > .2 && prog > 26) { tx = d * Math.max(tx * d, HL - 13 + (a.ax - 1) * 9); tz = Math.abs(a.az) > .7 && Math.sign(a.az) === Math.sign(own.z) ? tz : tz * .5 + (a.az >= 0 ? 2 : -2); }
       if (this.offs && tx * d > line - .4 && tx * d > prog) tx = d * Math.max(prog, line - .5);
@@ -555,7 +618,7 @@ class MatchSim {
   }
   gkBall(a, dt, force) {
     const d = this.dir[a.si], hands = this.hands(a), held = this.t - a.got, near = this.open(a), W = a.wait || 1.2;
-    if (hands && held < 2.6) this.go(a, -d * (HL - 13), a.z * .92, .42, dt); else if (!hands && near > 9 && held < 1.6) this.go(a, a.x + d * 3, a.z * .95, .4, dt, false); else { a.vx *= .85; a.vz *= .85; a.speed = hyp(a.vx, a.vz); a.kt += dt; a.f += angDiff(a.f, Math.atan2(d, 0)) * dt * 6; }
+    if (hands && held < 2.6) this.go(a, -d * (HL - 13), a.z * .92, .42, dt); else if (!hands && near > 9 && held < 1.6) this.go(a, a.x + d * 3, a.z * .95, .4, dt, false); else { this.halt(a, dt); a.f += angDiff(a.f, Math.atan2(d, 0)) * dt * 6; }
     if (!force && held < (hands ? W : near < 6 ? .12 : W * .6)) return; if (!force && (a.think -= dt) > 0) return; a.think = .25;
     const [k, m, sc] = this.gkPick(a, hands); if (!force && hands && held < 4 && (k === "long" || sc < .4) && this.m.sides[a.si].tactic.t < 1) return; // hold it a moment and let team-mates get free
     if (k === "long") this.gkLong(a); else if (hands) this.gkThrow(a, m, 0); else this.pass(a, m, hyp(m.x - a.x, m.z - a.z) > 25 ? "lob" : "pass", 0);
@@ -595,14 +658,14 @@ class MatchSim {
   trySave(a) { a.feet = false;
     const b = this.ball, sh = b.shot, dz = Math.abs(b.z - a.z), v = hyp(b.vx, b.vz); if (b.y > 2.65) return false;
     const reach = (a.state === "dive" ? 1.95 : 1.05) + (a.ht - 185) * .006; if (dz > reach) return false;
-    const p = clamp((this.set && this.set.type === "pen" && a.guess != null ? .74 : .805) - dz / reach * .42 - Math.max(0, v - 18) * .017 - Math.max(0, b.y - 1.5) * .12 + (a.keep - 78) * .009 - (sh.dist < 11 ? .1 : 0), .08, .985); b.tried.add(a);
+    const p = clamp((this.set && this.set.type === "pen" && a.guess != null ? .74 : .76) - dz / reach * .42 - Math.max(0, v - 18) * .017 - Math.max(0, b.y - 1.5) * .12 + (a.keep - 78) * .009 - (sh.dist < 11 ? .1 : 0), .08, .985); b.tried.add(a);
     if (rnd() > p) { b.vx *= .9; b.vy += .4; return false; }
     this.stat[a.si].saves++; this.R(a, sh.dist < 14 ? .2 : .13); this.m.sides[sh.si].onT++; this.R(sh.a, .06); this.sfx = "save"; this.shake = .2;
     if (this.so) { this.soEnd(false, "save"); return true; }
     if ((v < 21 && dz < .7) || rnd() < .28) { b.shot = null; b.own = a; b.last = a; a.got = this.t; a.think = 0; a.wait = ru(1.3, 2.2); a.feet = false; b.hc = 0; this.poss = a.si; this.passer = null; b.off = null; this.say(`Held by ${this.nm(a)}`, "save", a.si); }
     else { b.shot = null; b.last = a; b.kt = 0; b.tried = new Set([a]); const s = Math.sign(b.z - a.z) || 1; b.vx *= -.18 - rnd() * .15; b.vz = s * ru(4, 9); b.vy = ru(1, 3.5); const out = -this.dir[a.si];
       if (b.y > 1.7 && rnd() < .6) { b.vx = out * ru(5, 8); b.vy = ru(5, 6.5); b.vz = s * ru(1, 4); } // tipped over the bar
-      else if (Math.abs(b.z) > 1.6 && Math.sign(b.z) === s && rnd() < .6) { b.vx = out * ru(1.5, 3.5); b.vz = s * ru(9, 13); } // pushed round the post
+      else if (Math.abs(b.z) > 1.1 && Math.sign(b.z) === s && rnd() < .8) { b.vx = out * ru(1.5, 3.5); b.vz = s * ru(9, 13); } // pushed round the post
       b.spin = b.lift = 0; b.kind = "loose"; this.say(`Save! ${this.nm(a)}`, "save", a.si); }
     return true;
   }
@@ -638,13 +701,14 @@ class MatchSim {
   top(a) { return 2.12 + (a.ht - 180) * .009 + (a.hea - 75) * .005 + (a.gk ? .55 : 0); } // highest ball he can play
   touch() {
     const b = this.ball, v = hyp(b.vx, b.vz); let c = [];
-    for (const a of this.all) { if (a.state === "down" || a.state === "slide" || b.tried.has(a)) { if (!(b.tried.has(a) && b.kt > (b.heavy === a ? .25 : .5) && a.state === "run" && v < 9)) continue; } const L = hyp(a.x - b.x, a.z - b.z); if (b.shot && a.gk && a.si !== b.shot.si) { if (Math.abs(a.x - b.x) < Math.max(.5, v * .018)) { if (this.trySave(a)) return; } continue; } if (this.so) continue; const r = a.gk && this.inBox(b.x, b.z, a.si) ? 1.35 : .92; if (L < r) c.push([L, a]); }
+    for (const a of this.all) { if (a.state === "down" || a.state === "fall" || a.state === "slide" || b.tried.has(a)) { if (!(b.tried.has(a) && b.kt > (b.heavy === a ? .25 : .5) && a.state === "run" && v < 9)) continue; } const L = hyp(a.x - b.x, a.z - b.z); if (b.shot && a.gk && a.si !== b.shot.si) { if (Math.abs(a.x - b.x) < Math.max(.5, v * .018)) { if (this.trySave(a)) return; } continue; } if (this.so) continue; const r = a.gk && this.inBox(b.x, b.z, a.si) ? 1.35 : .92; if (L < r) c.push([L, a]); }
     if (!c.length) return; c.sort((p, q) => p[0] - q[0]);
     if (b.y > .95) return this.aerial();
     for (const [, a] of c) {
       if (this.isOff(a)) return;
       const mate = b.last && a.si === b.last.si, sh = b.shot; let p;
-      if (sh) { if (a.si === sh.si) { if (rnd() < .5) { b.tried.add(a); continue; } p = 0; } else p = .5 + (a.def - 70) * .004; b.tried.add(a); if (rnd() < p) { b.shot = null; b.last = a; b.kt = 0; b.spin = b.lift = 0; b.vx *= -.25 + rnd() * .5; b.vz = b.vz * .3 + ru(-5, 5); b.vy = ru(1, 4); b.kind = "loose"; this.R(a, .05); this.sfx = "kick"; } return; }
+      if (sh) { if (a.si === sh.si) { if (rnd() < .5) { b.tried.add(a); continue; } p = 0; } else p = .5 + (a.def - 70) * .004; b.tried.add(a); if (rnd() < p) { b.shot = null; b.last = a; b.kt = 0; b.spin = b.lift = 0; if (rnd() < .5) { b.vx *= .5; b.vz = (Math.sign(b.z) || 1) * ru(5, 10); b.vy = ru(2, 5); } else { b.vx *= -.25 + rnd() * .5; b.vz = b.vz * .3 + ru(-5, 5); b.vy = ru(1, 4); } // blocked, often deflected behind for a corner
+        b.kind = "loose"; this.R(a, .05); this.sfx = "kick"; } return; }
       const rv = hyp(b.vx - a.vx, b.vz - a.vz), me = a === this.uc && this.us >= 0;
       p = a.gk ? .985 : mate ? .995 - Math.max(0, rv - 15) * .02 + (a.dri - 75) * .003 : .52 + (a.def - 74) * .007 - Math.max(0, v - 7) * .03 - (this.target && c.some(q => q[1] === this.target) ? .22 : 0);
       if (a.first && me && mate) { const e = a.first; a.first = null; b.own = a; a.feet = a.gk; a.got = this.t; this.compl(a); const st = hyp(this.inp.x, this.inp.z) > .25 ? [this.inp.x, this.inp.z] : null; if (e.k === "shoot") this.shoot(a, st, e.p); else this.pass(a, this.aim(a, st, e.k === "through", e.k === "lob"), e.k, e.p || 0); return; }
@@ -658,7 +722,7 @@ class MatchSim {
   /* A heavy first touch: the ball gets away from him by a metre or two and he has to go after it. */
   loose(a) {
     const b = this.ball, sp = ru(2, 3.4) + a.speed * .85, an = (a.speed > 1 ? a.f : Math.atan2(b.vx, b.vz)) + gauss(0, .35); this.compl(a); if (b.last && b.last.si !== a.si) this.passer = null;
-    b.last = a; b.own = null; b.off = null; b.shot = null; b.kt = 0; b.tried = new Set([a]); b.heavy = a; b.kind = "loose"; b.vx = Math.sin(an) * sp; b.vz = Math.cos(an) * sp; b.vy = 0; b.y = Math.min(b.y, .3); b.spin = b.lift = 0; this.poss = a.si; this.target = null; this.sfx = "kick";
+    this.markOff(a); b.last = a; b.own = null; b.shot = null; b.kt = 0; b.tried = new Set([a]); b.heavy = a; b.kind = "loose"; b.vx = Math.sin(an) * sp; b.vz = Math.cos(an) * sp; b.vy = 0; b.y = Math.min(b.y, .3); b.spin = b.lift = 0; this.poss = a.si; this.target = null; this.sfx = "kick";
   }
   /* Balls above the waist. Free men chest it or let it drop. Only a challenge produces a header, and never one after another. */
   aerial() {
@@ -681,9 +745,12 @@ class MatchSim {
       if (m) { this.header(w, false, m.x + m.vx * .5, m.z + m.vz * .5); this.target = m; return; }
     }
     // nowhere to go: he nods it down in front of himself and the scrap goes on along the ground
-    w.state = "jump"; w.t = .35; w.kt = 0; b.last = w; b.kt = 0; b.heavy = w; b.hc = 2; b.kind = "loose"; b.shot = null; b.off = null; this.target = null; const an = Math.atan2(d, 0) + gauss(0, .9), q = ru(2, 4.5); b.vx = Math.sin(an) * q + w.vx * .5; b.vz = Math.cos(an) * q + w.vz * .5; b.vy = -2.5; b.spin = b.lift = 0; this.sfx = "kick";
+    w.state = "jump"; w.t = .35; w.kt = 0; b.last = w; b.kt = 0; b.heavy = w; b.hc = 2; b.kind = "loose"; b.shot = null; this.markOff(w); this.target = null; const an = Math.atan2(d, 0) + gauss(0, .9), q = ru(2, 4.5); b.vx = Math.sin(an) * q + w.vx * .5; b.vz = Math.cos(an) * q + w.vz * .5; b.vy = -2.5; b.spin = b.lift = 0; this.sfx = "kick";
   }
-  isOff(a) { const b = this.ball; if (b.off && b.off.has(a)) { this.say(`Offside: ${this.nm(a)}`, "offside", a.si); this.sfx = "whistle"; this.restart("fk", 1 - a.si, clamp(a.x, -HL + 2, HL - 2), a.z, 1.1); return true; } return false; }
+  isOff(a) {
+    const b = this.ball, q = b.off && b.off.get(a); if (!q) return false;
+    this.flag = { line: q.line, x: q.x, z: q.z, si: a.si, t: this.t }; this.offCount = (this.offCount || 0) + 1; this.say(`Offside: ${this.nm(a)}`, "offside", a.si); this.sfx = "whistle"; this.restart("fk", 1 - a.si, clamp(a.x, -HL + 2, HL - 2), a.z, 1.9); return true;
+  }
   compl(a) { const p = this.passer; if (p && p.si === a.si && p !== a) { this.stat[a.si].comp++; this.R(p, .012); this.wasFrom = p; } else if (p && p.si !== a.si) { this.passer = null; this.R(p, -.02); this.wasFrom = null; } }
   take(a) { const b = this.ball; a.feet = a.gk && (b.last === a ? !!a.feet || ["throwout", "pass", "through", "lob"].includes(b.kind) : !!(b.last && b.last.si === a.si && ["pass", "through", "lob"].includes(b.kind))); a.wait = ru(1.1, 2.1); b.hc = 0; b.heavy = null; b.lift = 0; this.compl(a); if (b.last && b.last.si !== a.si) { this.R(a, .03); this.passer = null; } b.own = a; b.last = a; b.shot = null; b.off = null; b.vy = 0; b.spin = 0; a.got = this.t; a.think = ru(.12, .3); this.poss = a.si; this.target = null; a.runT = 0; a.first = null; }
   out() {

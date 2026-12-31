@@ -45,6 +45,10 @@ function hairGeo(k) {
   for (let i = 0; i < p.length; i++) { P0[i] = p[i] / 50000; N0[i] = n[i] / 127; C0[i] = a[i / 3 | 0] / 255; } g.setAttribute("position", new THREE.BufferAttribute(P0, 3)); g.setAttribute("normal", new THREE.BufferAttribute(N0, 3)); g.setAttribute("color", new THREE.BufferAttribute(C0, 3)); g.setIndex(new THREE.BufferAttribute(unb(h.i, Uint16Array), 1));
   return HM.hair[k] = g;
 }
+const smooth = t => t * t * (3 - 2 * t);
+const qmul = (a, b) => [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
+const qrot = (q, x, y, z) => { const tx = 2 * (q[1] * z - q[2] * y), ty = 2 * (q[2] * x - q[0] * z), tz = 2 * (q[0] * y - q[1] * x); return [x + q[3] * tx + q[1] * tz - q[2] * ty, y + q[3] * ty + q[2] * tx - q[0] * tz, z + q[3] * tz + q[0] * ty - q[1] * tx]; };
+const qto = (a, b) => { const l = Math.hypot(...a) * Math.hypot(...b) || 1, x = (a[1] * b[2] - a[2] * b[1]) / l, y = (a[2] * b[0] - a[0] * b[2]) / l, z = (a[0] * b[1] - a[1] * b[0]) / l, w = 1 + (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / l, n = Math.hypot(x, y, z, w) || 1; return [x / n, y / n, z / n, w / n]; }; // turns direction a into b
 /* Motion clips: per frame, one local rotation per bone, plus hip height. Mirrored copies serve the other side. */
 function motion() {
   if (HM.clips) return HM.clips; const C = {}, SW = [0, 1, 2, 3, 4, 9, 10, 11, 12, 5, 6, 7, 8, 17, 18, 19, 20, 13, 14, 15, 16];
@@ -53,7 +57,11 @@ function motion() {
     for (let f = 0; f < c.n; f++) for (let b = 0; b < NB; b++) { const s = (f * NB + SW[b]) * 4, d = (f * NB + b) * 4; m[d] = q[s]; m[d + 1] = -q[s + 1]; m[d + 2] = -q[s + 2]; m[d + 3] = q[s + 3]; }
     C[k] = { n: c.n, q, m, y: c.y, d: c.d, T: c.T, ev: c.ev };
   }
-  C.sprint.d = 3.75; return HM.clips = C;
+  C.walk.d = 1.4; C.jog.d = 2.45; C.run.d = 3; C.sprint.d = 3.65; // metres the planted foot really covers per cycle
+  const I = C.idle.q, mk = (y, m) => { const q = Float32Array.from(I); for (const [b, x, z] of m) { const o = b * 4, a = qmul(qmul([Math.sin(x / 2), 0, 0, Math.cos(x / 2)], [0, 0, Math.sin((z || 0) / 2), Math.cos((z || 0) / 2)]), [q[o], q[o + 1], q[o + 2], q[o + 3]]); q.set(a, o); } return { n: 1, q, m: q, y: [y], d: 0, T: 0, ev: 0 }; };
+  C.fallF = mk(1, [[2, .15], [3, -.5], [6, -2.1, .35], [7, -.35], [10, -1.8, -.35], [11, -.6], [13, -.55], [14, .95], [17, .12], [18, .5]]); // going down on his front, hands out
+  C.fallB = mk(1, [[2, .3], [3, .45], [6, .7, .5], [7, -.5], [10, .55, -.6], [11, -.7], [13, -1.05], [14, 1.1], [17, -.6], [18, .75]]); // and on his back
+  return HM.clips = C;
 }
 
 // ---------------------------------------------------------------- painted kit, face and boots (one atlas per player)
@@ -131,7 +139,7 @@ class Rig {
     for (let i = 0; i < n; i++) {
       const bones = []; for (let b = 0; b < NB; b++) bones.push(new THREE.Bone()); const sk = new THREE.Skeleton(bones); sk.computeBoneTexture(); sk.update = () => { };
       const m = new THREE.SkinnedMesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .8, metalness: 0 })); m.bind(sk, new THREE.Matrix4()); m.frustumCulled = false; m.visible = false; m.castShadow = true; this.g.add(m);
-      this.f.push({ m, sk, q: null, G: new Float64Array(NB * 4), P: new Float64Array(NB * 3), t: new Float32Array(NB * 4), ph: Math.random(), sp: 0, y: 1, lean: 0, pit: 0, yaw: 0, look: 0, lx: 0, lz: 0, lf: 0, lt: 0, act: "", since: 0 });
+      this.f.push({ m, sk, q: null, G: new Float64Array(NB * 4), P: new Float64Array(NB * 3), t: new Float32Array(NB * 4), ph: Math.random(), sp: 0, y: 1, lean: 0, pit: 0, yaw: 0, look: 0, lx: 0, lz: 0, lf: 0, lt: 0, act: "", since: 9, vx: 0, vz: 0, tw: 0, th: 0, td: 0, ro: 0, ft: [{ on: 0, x: 0, z: 0, ox: 0, oz: 0 }, { on: 0, x: 0, z: 0, ox: 0, oz: 0 }], ov: [] });
     }
     HAIRK.forEach((k, h) => { if (!k) return; const im = new THREE.InstancedMesh(hairGeo(k), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .72 }), n); im.frustumCulled = false; im.castShadow = true; im.visible = false; for (let i = 0; i < n; i++) im.setMatrixAt(i, this.Z); im.setColorAt(0, this.col); this.hair[h] = im; this.g.add(im); });
     const bd = this.band = new THREE.InstancedMesh(new THREE.TorusGeometry(.0905, .0075, 6, 26).rotateX(Math.PI / 2 - .1).scale(.9, 1.7, 1.08).translate(0, .098, .008), new THREE.MeshStandardMaterial({ color: "#f4f4f1" }), n); bd.frustumCulled = false; bd.visible = false; for (let i = 0; i < n; i++) bd.setMatrixAt(i, this.Z); this.g.add(bd);
@@ -154,46 +162,73 @@ class Rig {
   /* p: {x,z,y,f,speed,state,t,kt,big,dv,dy,hold,throwIn,ready} */
   pose(i, p, time) {
     const o = this.info[i], A = this.f[i]; if (!o) return; const C = this.C, t = A.t, L = o.look;
-    let dt = clamp(time - A.lt, 0, .1); if (!A.q) dt = 0; const jx = p.x - A.lx, jz = p.z - A.lz, mv = Math.hypot(jx, jz), cut = !A.q || mv > 2.2; if (cut) { A.sp = p.speed || 0; }
+    let dt = clamp(time - A.lt, 0, .1); if (!A.q) dt = 0; const jx = p.x - A.lx, jz = p.z - A.lz, mv = Math.hypot(jx, jz), cut = !A.q || mv > 2.2; if (cut) { A.sp = p.speed || 0; A.vx = Math.sin(p.f) * A.sp; A.vz = Math.cos(p.f) * A.sp; A.ft[0].on = A.ft[1].on = 0; A.ft[0].ox = A.ft[0].oz = A.ft[1].ox = A.ft[1].oz = 0; }
     const fw = jx * Math.sin(p.f) + jz * Math.cos(p.f), raw = cut || !dt ? p.speed || 0 : mv / dt; A.sp += (Math.min(raw, 10) - A.sp) * (1 - Math.exp(-10 * dt)); const sp = A.sp * o.s ** -1;
     // locomotion, driven by distance covered so feet stay planted
-    let k = 1; while (k < LOCO.length - 1 && sp > LOCO[k][1]) k++; const a = LOCO[k - 1], b = LOCO[k], w = clamp((sp - a[1]) / (b[1] - a[1]), 0, 1), stride = (C[a[0]].d || 1.45) * (1 - w) + C[b[0]].d * w; if (!cut) A.ph = (A.ph + (fw < -mv * .3 ? -1 : 1) * mv / (stride * o.s) + 1) % 1;
-    t.fill(0); let y = 0, rate = 26, root = 0, ex = 0, kick = 0; const fr = c => c.d > 0 ? A.ph * c.n : 0; let act = "";
+    let k = 1; while (k < LOCO.length - 1 && sp > LOCO[k][1]) k++; const a = LOCO[k - 1], b = LOCO[k], w = clamp((sp - a[1]) / (b[1] - a[1]), 0, 1), stride = (C[a[0]].d || 1.45) * (1 - w) + C[b[0]].d * w; if (!cut) A.ph = (A.ph + (A.rev ? -1 : 1) * mv / (stride * o.s) + 1) % 1;
+    { let d = mv > .004 ? angDiff(p.f, Math.atan2(jx, jz)) : 0; if (Math.abs(d) > (A.rev ? 1.4 : 1.9)) { A.rev = 1; d -= Math.sign(d) * Math.PI; } else if (mv > .004) A.rev = 0; A.tw += (clamp(d, -1.25, 1.25) * clamp(A.sp / .9, 0, 1) - A.tw) * (1 - Math.exp(-9 * dt)); } // hips follow the run, chest follows the eyes
+    A.since += dt; t.fill(0); let y = 0, rate = lerp(14, 70, clamp(A.since / .3, 0, 1)), root = 0, ex = 0, kick = 0; const fr = c => c.d > 0 ? A.ph * c.n : 0; let act = "";
     const loco = v => { y += this.add(t, C[a[0]], 0, fr(C[a[0]]), (1 - w) * v); y += this.add(t, C[b[0]], 0, fr(C[b[0]]), w * v); };
     const still = (n, r, mir) => { t.fill(0); y = this.add(t, C[n], mir, 0, 1); rate = r; act = n; };
     const st = p.state; loco(1);
     if (st === "slide") { still("slide", 17); }
     else if (st === "dive" || (st === "down" && A.act === "dive" && p.t > .16)) {
       const left = -Math.sin(p.f) * (p.dv || 1) > 0; still("dive", 16, !left); const e = st === "dive" ? clamp((.7 - p.t) / .7, 0, 1) : 1; const pk = .42 + (p.dy || 0) * .4; y = e < .25 ? lerp(.95, pk, e / .25) : lerp(pk, .2, ((e - .25) / .75) ** 1.6); root = 1; A.dvv = p.dv;
-    } else if (st === "down") still("down", 9);
+    } else if (st === "fall") { const c = Math.cos(p.dv - p.f) > -.25 ? "fallF" : "fallB"; still(c, 13); }
+    else if (st === "down") still("down", 9);
     else if (st === "jump") { const c = C.jump, e = c.ev - .16 + (.5 - p.t) * 1.05; t.fill(0); y = this.add(t, c, 0, clamp(e, 0, c.T) * (c.n - 1) / c.T, 1); rate = 22; root = 1; act = "jump"; }
     else if (st === "cele") { const c = L.cele | 0; still("c" + c, 9); if (c === 2) { const h = Math.abs(Math.sin(time * 5.2 + i)); y += h * .34; root = 1; } if (c === 0) y += Math.abs(Math.sin(time * 5 + i)) * .03; if (c === 4 && Math.sin(time * 5) > 0) still("c4", 11, 1); }
     else if (p.throwIn || p.thr > 0) still("throw", p.thr > 0 ? 22 : 10); else if (p.hold && A.sp < 3) still("hold", 12);
     else if (p.kt < .5) { const c = p.big ? C.shoot : C.pass, e = c.ev - .045 + p.kt, v = clamp(1 - (p.kt - .24) / .2, 0, 1); if (v > 0) { t.fill(0); y = 0; loco(1 - v); y += this.add(t, c, o.left, clamp(e, 0, c.T) * (c.n - 1) / c.T, v); rate = 48; act = "kick"; } }
     else if (p.ready && A.sp < 2) still("crouch", 9);
-    if (A.act !== act) { A.act = act === "" && A.act === "dive" ? "" : act; }
+    if (A.act !== act) { A.since = 0; A.act = act === "" && A.act === "dive" ? "" : act; }
     // ease every joint towards the target pose
     const e = cut ? 1 : 1 - Math.exp(-rate * dt), q = A.q || (A.q = new Float32Array(NB * 4)); 
     for (let j = 0; j < NB * 4; j += 4) { let l = Math.hypot(t[j], t[j + 1], t[j + 2], t[j + 3]) || 1; const s = (q[j] * t[j] + q[j + 1] * t[j + 1] + q[j + 2] * t[j + 2] + q[j + 3] * t[j + 3] < 0 ? -1 : 1) / l; let n = 0; for (let v = 0; v < 4; v++) { q[j + v] += (t[j + v] * s - q[j + v]) * e; n += q[j + v] ** 2; } n = Math.sqrt(n) || 1; for (let v = 0; v < 4; v++) q[j + v] /= n; }
     A.y += (y - A.y) * (cut || root ? 1 : 1 - Math.exp(-20 * dt));
     // lean into turns and accelerations, turn the head to the ball
-    const df = angDiff(A.lf, p.f), yr = dt ? clamp(df / dt, -9, 9) : 0, mo = !act || act === "kick" ? 1 : 0; A.lean += (clamp(-yr * A.sp * .011, -.3, .3) * mo - A.lean) * (1 - Math.exp(-7 * dt)); A.pit += (clamp((raw - A.sp) * .035, -.16, .16) * mo - A.pit) * (1 - Math.exp(-6 * dt));
+    const vx = cut || !dt ? A.vx : jx / dt, vz = cut || !dt ? A.vz : jz / dt, gx0 = clamp((vx - A.vx) * 1.1, -14, 14), gz0 = clamp((vz - A.vz) * 1.1, -14, 14), kv = 1 - Math.exp(-10 * dt); A.vx += (vx - A.vx) * kv; A.vz += (vz - A.vz) * kv;
+    const sF = Math.sin(p.f), cF = Math.cos(p.f), acR = (cF * gx0 - sF * gz0) * 10, acF = (sF * gx0 + cF * gz0) * 10, mo = !act || act === "kick" ? 1 : 0; // he leans into starts, stops and turns as hard as he pushes
+    A.lean += (clamp(-Math.atan(acR / 9.8) * .62, -.4, .4) * mo - A.lean) * (1 - Math.exp(-9 * dt)); A.pit += (clamp(Math.atan(acF / 9.8) * .5, -.3, .36) * mo - A.pit) * (1 - Math.exp(-8 * dt));
+    const bx = p.bx || 0, bz = p.bz || 0, lean = A.lean - (cF * bx - sF * bz), pit = A.pit + sF * bx + cF * bz;
+    if (st === "fall") { const e = 1.3 - p.t; if (A.th < .02) A.td = p.dv; A.th = 1.5 * Math.min(1, (e / .4) ** 1.8); A.ro = (p.dy || 0) * Math.PI * 2 * smooth(clamp((e - .3) / .6, 0, 1)); } else { A.ro = 0; A.th = cut ? 0 : A.th * Math.exp(-8 * dt); if (A.th < .01) A.th = 0; }
     let lk = 0; if (this.ball && st !== "cele" && st !== "dive") lk = clamp(angDiff(p.f, Math.atan2(this.ball.x - p.x, this.ball.z - p.z)), -1.15, 1.15); A.look += (lk - A.look) * (1 - Math.exp(-6 * dt));
     A.lx = p.x; A.lz = p.z; A.lf = p.f; A.lt = time;
     // forward kinematics straight into the skinning matrices
     const G = A.G, P = A.P, R = HUMAN.rest, par = HUMAN.par, M = A.sk.boneMatrices, S = o.s, W0 = S * o.w, cf = Math.cos(p.f), sf = Math.sin(p.f), br = Math.sin(time * 1.9 + i * 1.7) * .018 * (1 - clamp(A.sp, 0, 1));
-    const ml = Math.sin(A.lean / 2), cl = Math.cos(A.lean / 2), mp = Math.sin(A.pit / 2), cp = Math.cos(A.pit / 2);
+    const q4 = (x, y, z, a) => { const s = Math.sin(a / 2); return [x * s, y * s, z * s, Math.cos(a / 2)]; };
+    let R0 = qmul(q4(1, 0, 0, pit * .6), qmul(q4(0, 0, 1, lean), q4(0, 1, 0, A.tw))); let hy = A.y - (1 - Math.cos(lean) * Math.cos(pit)) * .9;
+    if (A.th) { const d = A.td - p.f; R0 = qmul(q4(Math.cos(d), 0, -Math.sin(d), A.th), qmul(q4(0, 1, 0, A.ro), R0)); hy = lerp(.17, hy, Math.max(0, Math.cos(A.th))); }
+    const q0 = [q[0], q[1], q[2], q[3]], rq = qmul(R0, q0), ru0 = qmul(q4(0, 1, 0, A.tw), q0), OV = A.ov; OV.length = 0;
+    // planted boots stay where they landed: the leg is bent to reach the spot until the foot leaves the grass
+    if (dt || cut) for (let s = 0; s < 2; s++) {
+      const h = s ? 17 : 13, F = A.ft[s], lq = b => [q[b * 4], q[b * 4 + 1], q[b * 4 + 2], q[b * 4 + 3]], jo = (a, b, g, o) => { const v = qrot(g, R[b][0] - R[a][0], R[b][1] - R[a][1], R[b][2] - R[a][2]); return [o[0] + v[0], o[1] + v[1], o[2] + v[2]]; };
+      const o0 = [0, hy, 0], H = jo(0, h, rq, o0), g1 = qmul(rq, lq(h)), K = jo(h, h + 1, g1, H), g2 = qmul(g1, lq(h + 1)), N = jo(h + 1, h + 2, g2, K), g3 = qmul(g2, lq(h + 2)), T = jo(h + 2, h + 3, g3, N);
+      const ok = mo && !A.th && st === "run"; let low = T[1] < .062 || N[1] < .104, ny = N[1]; // heights as they would be without the lean, so a leaning man's boots neither sink nor float
+      if (ok) { const a1 = [0, A.y, 0], h0 = jo(0, h, ru0, a1), u1 = qmul(ru0, lq(h)), k0 = jo(h, h + 1, u1, h0), u2 = qmul(u1, lq(h + 1)), n0 = jo(h + 1, h + 2, u2, k0), t0 = jo(h + 2, h + 3, qmul(u2, lq(h + 2)), n0); low = t0[1] < .062 || n0[1] < .104; ny = n0[1]; }
+      const wx = p.x + cf * T[0] * W0 + sf * T[2] * W0, wz = p.z - sf * T[0] * W0 + cf * T[2] * W0;
+      if (ok && low && !(F.hold > 0)) { if (!F.on) { F.on = 1; F.x = wx + F.ox; F.z = wz + F.oz; } F.ox = F.x - wx; F.oz = F.z - wz; if (Math.hypot(F.ox, F.oz) > .3) { F.on = 0; F.hold = .13; } }
+      else { F.on = 0; F.hold = low ? (F.hold || 0) - dt : 0; const z = Math.exp(-(ok ? 13 : 20) * dt); F.ox *= z; F.oz *= z; }
+      const off = Math.hypot(F.ox, F.oz); if (off < .002 && Math.abs(ny - N[1]) < .004) continue;
+      const dx = (cf * F.ox - sf * F.oz) / W0, dz = (sf * F.ox + cf * F.oz) / W0, tx = N[0] + dx - H[0], ty = ny + (F.on ? 0 : Math.min(.07, off * .35)) - H[1], tz = N[2] + dz - H[2], l1 = Math.hypot(K[0] - H[0], K[1] - H[1], K[2] - H[2]), l2 = Math.hypot(N[0] - K[0], N[1] - K[1], N[2] - K[2]), D0 = Math.hypot(tx, ty, tz), D = Math.min(D0, (l1 + l2) * .998), ux = tx / D0, uy = ty / D0, uz = tz / D0;
+      const kx = K[0] - H[0], ky = K[1] - H[1], kz = K[2] - H[2]; let dt0 = kx * ux + ky * uy + kz * uz, px = kx - ux * dt0, py = ky - uy * dt0, pz = kz - uz * dt0, pl = Math.hypot(px, py, pz); if (pl < .01) { px = -ux * uz; py = -uy * uz; pz = 1 - uz * uz; pl = Math.hypot(px, py, pz) || 1; }
+      const ca = clamp((l1 * l1 + D * D - l2 * l2) / (2 * l1 * D), -1, 1), sa = Math.sqrt(1 - ca * ca), k2 = [(ux * ca + px / pl * sa) * l1, (uy * ca + py / pl * sa) * l1, (uz * ca + pz / pl * sa) * l1];
+      OV[h] = qmul(qto([kx, ky, kz], k2), g1); OV[h + 1] = qmul(qto([N[0] - K[0], N[1] - K[1], N[2] - K[2]], [ux * D - k2[0], uy * D - k2[1], uz * D - k2[2]]), g2); OV[h + 2] = g3;
+    }
     for (let b0 = 0; b0 < NB; b0++) {
       const j = b0 * 4; let x = q[j], yq = q[j + 1], z = q[j + 2], w1 = q[j + 3];
+      if (b0 === 1 || b0 === 2) { const h = pit * .2, s = Math.sin(h / 2), c = Math.cos(h / 2); [x, yq, z, w1] = [c * x + s * w1, c * yq - s * z, c * z + s * yq, c * w1 - s * x]; }
+      if ((b0 === 1 || b0 === 2) && A.tw) { const h = -A.tw * .25, s = Math.sin(h), c = Math.cos(h); [x, yq, z, w1] = [c * x + s * z, c * yq + s * w1, c * z - s * x, c * w1 - s * yq]; }
       if (b0 === 1 && br) { const s = br / 2; [x, yq, z, w1] = [x + s * w1, yq - s * z, z + s * yq, w1 - s * x]; }
       if (b0 === 3 || b0 === BHEAD) { const h = A.look * (b0 === 3 ? .2 : .32), s = Math.sin(h), c = Math.cos(h); [x, yq, z, w1] = [c * x + s * z, c * yq + s * w1, c * z - s * x, c * w1 - s * yq]; }
       const pa = par[b0]; let gx, gy, gz, gw;
       if (pa < 0) { // root: lean then pitch
-        const ax = mp * cl, ay = mp * ml * -1, az = cp * ml, aw = cp * cl; gx = aw * x + ax * w1 + ay * z - az * yq; gy = aw * yq - ax * z + ay * w1 + az * x; gz = aw * z + ax * yq - ay * x + az * w1; gw = aw * w1 - ax * x - ay * yq - az * z; P[0] = 0; P[1] = A.y; P[2] = 0;
+        gx = rq[0]; gy = rq[1]; gz = rq[2]; gw = rq[3]; P[0] = 0; P[1] = hy; P[2] = 0;
       } else {
         const u = pa * 4, ax = G[u], ay = G[u + 1], az = G[u + 2], aw = G[u + 3]; gx = aw * x + ax * w1 + ay * z - az * yq; gy = aw * yq - ax * z + ay * w1 + az * x; gz = aw * z + ax * yq - ay * x + az * w1; gw = aw * w1 - ax * x - ay * yq - az * z;
         const vx = R[b0][0] - R[pa][0], vy = R[b0][1] - R[pa][1], vz = R[b0][2] - R[pa][2], tx = 2 * (ay * vz - az * vy), ty = 2 * (az * vx - ax * vz), tz = 2 * (ax * vy - ay * vx); P[b0 * 3] = P[pa * 3] + vx + aw * tx + ay * tz - az * ty; P[b0 * 3 + 1] = P[pa * 3 + 1] + vy + aw * ty + az * tx - ax * tz; P[b0 * 3 + 2] = P[pa * 3 + 2] + vz + aw * tz + ax * ty - ay * tx;
       }
+      if (OV[b0]) [gx, gy, gz, gw] = OV[b0];
       G[j] = gx; G[j + 1] = gy; G[j + 2] = gz; G[j + 3] = gw;
       const r00 = 1 - 2 * (gy * gy + gz * gz), r01 = 2 * (gx * gy - gz * gw), r02 = 2 * (gx * gz + gy * gw), r10 = 2 * (gx * gy + gz * gw), r11 = 1 - 2 * (gx * gx + gz * gz), r12 = 2 * (gy * gz - gx * gw), r20 = 2 * (gx * gz - gy * gw), r21 = 2 * (gy * gz + gx * gw), r22 = 1 - 2 * (gx * gx + gy * gy), v = R[b0];
       const px = P[b0 * 3], py = P[b0 * 3 + 1], pz = P[b0 * 3 + 2], wr = (E, ox, oy, oz) => { // world = T * Ry(f) * S * (R|t)
@@ -203,7 +238,7 @@ class Rig {
       if (b0 === BHEAD) { wr(this.hm.elements, 0, 0, 0); if (this.hair[L.hair]) this.hair[L.hair].setMatrixAt(i, this.hm); if (L.band) this.band.setMatrixAt(i, this.hm); }
       const bm = this.bm || (this.bm = new Float64Array(16)); wr(bm, v[0], v[1], v[2]); M.set(bm, b0 * 16);
     }
-    A.sk.boneTexture.needsUpdate = true; this.hm.makeTranslation(p.x, .025, p.z); this.sh.setMatrixAt(i, this.hm);
+    A.sk.boneTexture.needsUpdate = true; this.hm.makeTranslation(p.x, .042, p.z); this.sh.setMatrixAt(i, this.hm);
   }
   flush() { for (const h in this.hair) if (this.hair[h].visible) this.hair[h].instanceMatrix.needsUpdate = true; if (this.band.visible) this.band.instanceMatrix.needsUpdate = true; this.sh.instanceMatrix.needsUpdate = true; }
   dispose() { for (const f of this.f) { if (f.m.material.map) f.m.material.map.dispose(); f.m.material.dispose(); f.sk.dispose(); } for (const h in this.hair) { this.hair[h].material.dispose(); this.hair[h].dispose(); } this.band.dispose(); this.sh.material.map.dispose(); this.sh.material.dispose(); this.sh.dispose(); this.scene.remove(this.g); }
@@ -222,7 +257,43 @@ function pitchTexture() {
   for (const s of [-1, 1]) { R(s < 0 ? -HL : HL - 16.5, -20.15, 16.5, 40.3); R(s < 0 ? -HL : HL - 5.5, -9.16, 5.5, 18.32); dot(s * (HL - 11), 0); el(s * (HL - 11), 0, 9.15, s < 0 ? -.925 : Math.PI - .925, s < 0 ? .925 : Math.PI + .925); for (const t of [-1, 1]) el(s * HL, t * HW, 1, s < 0 ? (t < 0 ? 0 : -Math.PI / 2) : (t < 0 ? Math.PI / 2 : Math.PI), s < 0 ? (t < 0 ? Math.PI / 2 : 0) : (t < 0 ? Math.PI : Math.PI * 1.5)); }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
 }
-function grassTile() { const c = document.createElement("canvas"); c.width = c.height = 256; const g = c.getContext("2d"); g.fillStyle = "#c4c4c4"; g.fillRect(0, 0, 256, 256); for (let i = 0; i < 5200; i++) { const x = rnd() * 256, y = rnd() * 256, v = 130 + rnd() * 125 | 0; g.strokeStyle = `rgba(${v},${v},${v},.55)`; g.lineWidth = 1; g.beginPath(); g.moveTo(x, y); g.lineTo(x + ru(-2, 2), y - 2 - rnd() * 5); g.stroke(); } const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; return t; }
+/* Turf: thousands of single blades drawn root to tip on a seamless tile (red: light on the blade, green: its height), and soft seamless noise for tufts and wear. */
+function bladeTile() {
+  const N = 512, mk = () => { const c = document.createElement("canvas"); c.width = c.height = N; const g = c.getContext("2d"); g.lineCap = "round"; return [c, g]; }, [c, g] = mk(), [, h] = mk(); let sd = 11; const r = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+  g.fillStyle = "#3c3c3c"; g.fillRect(0, 0, N, N); h.fillStyle = "#000"; h.fillRect(0, 0, N, N);
+  for (let i = 0; i < 7600; i++) {
+    const x = r() * N, y = r() * N, L = 9 + r() * 15, a = -Math.PI / 2 + (r() - .5) * 1.7, b = a + (r() - .5) * 1.1, lit = (i / 7600) * .55 + r() * .45, w = 1.3 + r() * 1.5, x1 = x + Math.cos(a) * L * .5, y1 = y + Math.sin(a) * L * .5, x2 = x1 + Math.cos(b) * L * .5, y2 = y1 + Math.sin(b) * L * .5, v = k => Math.round(clamp(58 + lit * 150 * k + 34 * k, 0, 255));
+    for (const ox of [0, x > N - 26 ? -N : x < 26 ? N : 0]) for (const oy of [0, y > N - 26 ? -N : y < 26 ? N : 0]) for (const [q, f] of [[g, v], [h, k => Math.round(255 * k * (.5 + lit * .5))]]) {
+      const l = (u0, v0, u1, v1, wd, k) => { const z = f(k); q.strokeStyle = `rgb(${z},${z},${z})`; q.lineWidth = wd; q.beginPath(); q.moveTo(u0 + ox, v0 + oy); q.lineTo(u1 + ox, v1 + oy); q.stroke(); }; l(x, y, x1, y1, w, .45); l(x1, y1, x2, y2, w * .62, 1);
+      if (!ox && !oy) continue;
+    }
+  }
+  const A = g.getImageData(0, 0, N, N), B = h.getImageData(0, 0, N, N); for (let i = 0; i < A.data.length; i += 4) A.data[i + 1] = B.data[i]; g.putImageData(A, 0, 0);
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; return t;
+}
+function tuftTile() {
+  const N = 256, c = document.createElement("canvas"); c.width = c.height = N; const g = c.getContext("2d"), im = g.createImageData(N, N), F = [new Float32Array(N * N), new Float32Array(N * N)]; let sd = 5; const r = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+  F.forEach((f, q) => { let am = 1; for (const n of q ? [4, 8, 16] : [16, 32, 64, 128]) { const G = Float32Array.from({ length: n * n }, () => r() - .5), s = n / N; for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const u = x * s, v = y * s, a = u | 0, b = v | 0, p = smooth(u - a), w = smooth(v - b), a1 = (a + 1) % n, b1 = (b + 1) % n; f[y * N + x] += am * lerp(lerp(G[b * n + a], G[b * n + a1], p), lerp(G[b1 * n + a], G[b1 * n + a1], p), w); } am *= q ? .6 : .85; } });
+  for (let i = 0; i < N * N; i++) { im.data[i * 4] = clamp(128 + F[0][i] * 150, 0, 255); im.data[i * 4 + 1] = clamp(128 + F[1][i] * 190, 0, 255); im.data[i * 4 + 3] = 255; } g.putImageData(im, 0, 0);
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; return t;
+}
+/* The pitch shader. layer > 0 draws only the parts of blades that reach that height, a few centimetres above the ground. */
+const GRASS = `
+  vec2 gp=vMapUv*vec2(126.,84.), gq=mat2(.8,.6,-.6,.8)*gp; vec4 ga=texture2D(blades,gp/1.9), gb=texture2D(blades,gq/3.1+.37); vec2 gc=texture2D(tufts,gp/6.3).rg; float gd=texture2D(tufts,gq/21.).r, ge=texture2D(tufts,gq/47.+.2).g;
+  #ifdef LAYER
+  if(max(ga.g,gb.g*.9)*(.62+.6*gc.r)<LAYER) discard;
+  #endif
+  float wh=smoothstep(.5,.8,diffuseColor.r), gl=mix(ga.r,gb.r,.42), sh=(.2+1.5*gl)*(.5+gc.r)*(.76+.48*gd);
+  #ifdef LAYER
+  sh*=1.+LAYER*.35;
+  #else
+  sh*=SHADE;
+  #endif
+  diffuseColor.rgb*=mix(sh,.8+.25*sh,wh); diffuseColor.rgb*=mix(mix(vec3(1.2,1.04,.72),vec3(.86,1.,.94),smoothstep(.3,.7,ge*.6+gc.g*.4)),vec3(1.),wh);`;
+function turf(map, T, layer) {
+  const m = new THREE.MeshStandardMaterial({ map, roughness: .95 }); m.defines = Object.assign(m.defines || {}, layer ? { LAYER: layer.toFixed(3) } : { SHADE: "1.0" }); m.customProgramCacheKey = () => "turf" + (layer || 0);
+  m.onBeforeCompile = q => { q.uniforms.blades = { value: T[0] }; q.uniforms.tufts = { value: T[1] }; q.fragmentShader = q.fragmentShader.replace("#include <common>", "#include <common>\nuniform sampler2D blades,tufts;").replace("#include <map_fragment>", "#include <map_fragment>\n" + GRASS); }; return m;
+}
 /* Supporters painted row on row, then tiled along each stand. */
 function crowdTexture(kits, away, night) {
   const W = 1024, H = 512, rows = 13, c = document.createElement("canvas"); c.width = W; c.height = H; const g = c.getContext("2d"), pal = away ? [kits[1].a, kits[1].a, kits[1].b, "#d9d5cb", "#2b3038"] : [kits[0].a, kits[0].a, kits[0].a, kits[0].b, "#e6e2d8", "#3b434d", "#7a4636", "#20262e", "#b9c2ca"]; g.fillStyle = "#1a2027"; g.fillRect(0, 0, W, H); const rh = H / rows;
@@ -235,8 +306,9 @@ function buildStadium(scene, time, kits, name, rain) {
   const [top, low, hemi, sun, sc, sky0] = SKIES[time], g = new THREE.Group(); scene.add(g); const std = o => new THREE.MeshStandardMaterial(Object.assign({ roughness: .9 }, o)), put = (geo, mat, x, y, z, ry) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); if (ry) m.rotation.y = ry; g.add(m); return m; };
   const sky = document.createElement("canvas"); sky.width = 4; sky.height = 256; const s = sky.getContext("2d"), gr = s.createLinearGradient(0, 0, 0, 256); gr.addColorStop(0, top); gr.addColorStop(.75, low); s.fillStyle = gr; s.fillRect(0, 0, 4, 256); const st = new THREE.CanvasTexture(sky); st.colorSpace = THREE.SRGBColorSpace; scene.background = st; scene.fog = new THREE.Fog(low, 130, 300);
   g.add(new THREE.HemisphereLight(sky0, 0x3f6a3a, hemi)); const d = new THREE.DirectionalLight(sc, sun); d.position.set(-16, 40, 24); d.castShadow = true; d.shadow.mapSize.set(2048, 2048); Object.assign(d.shadow.camera, { left: -36, right: 36, top: 30, bottom: -30, near: 5, far: 95 }); d.shadow.bias = -.0006; d.shadow.normalBias = .02; d.shadow.intensity = 1; g.add(d); g.add(d.target);
-  const pm = std({ map: pitchTexture(), roughness: 1 }), tile = grassTile(); pm.onBeforeCompile = q => { q.uniforms.tile = { value: tile }; q.fragmentShader = q.fragmentShader.replace("#include <common>", "#include <common>\nuniform sampler2D tile;").replace("#include <map_fragment>", "#include <map_fragment>\n float gt=texture2D(tile,vMapUv*vec2(63.,42.)).r*.6+texture2D(tile,vMapUv*vec2(17.,11.)).r*.4; diffuseColor.rgb*=.62+gt*.52;"); };
+  const ptx = pitchTexture(), TT = [bladeTile(), tuftTile()], pm = turf(ptx, TT, 0), nap = [];
   const pitch = put(new THREE.PlaneGeometry(126, 84).rotateX(-Math.PI / 2), pm, 0, 0, 0); pitch.receiveShadow = true;
+  for (const [y, l] of [[.012, .42], [.024, .62], [.036, .8]]) { const m = put(new THREE.PlaneGeometry(126, 84).rotateX(-Math.PI / 2), turf(ptx, TT, l), 0, y, 0); m.receiveShadow = true; m.visible = false; nap.push(m); } // standing blades, best graphics only
   const ap = put(new THREE.PlaneGeometry(300, 240).rotateX(-Math.PI / 2), std({ color: "#28323a" }), 0, -.05, 0); void ap;
   // goals
   const white = std({ color: "#ffffff", roughness: .4 }), nc = document.createElement("canvas"); nc.width = nc.height = 64; const n = nc.getContext("2d"); n.strokeStyle = "rgba(255,255,255,.9)"; n.lineWidth = 3; n.beginPath(); n.moveTo(32, 0); n.lineTo(64, 32); n.lineTo(32, 64); n.lineTo(0, 32); n.closePath(); n.stroke();
@@ -258,11 +330,28 @@ function buildStadium(scene, time, kits, name, rain) {
   const rf = std({ color: time === "day" ? "#dfe5e9" : "#333d4e" }); put(new THREE.BoxGeometry(136, .6, 16), rf, 0, 21.5, -HW - 26); for (const e of [-1, 1]) put(new THREE.BoxGeometry(16, .6, 92), rf, e * (HL + 27), 21.5, 0);
   if (time !== "day") for (const x of [-44, -16, 16, 44]) put(new THREE.BoxGeometry(12, .9, .4), new THREE.MeshBasicMaterial({ color: "#ffffff" }), x, 21.1, -HW - 18.2);
   let drops = null; if (rain) { const N = 420, a = new Float32Array(N * 6); for (let i = 0; i < N; i++) { const x = ru(-40, 40), y = ru(0, 26), z = ru(-30, 40); a.set([x, y, z, x + .12, y - .8, z], i * 6); } const q = new THREE.BufferGeometry(); q.setAttribute("position", new THREE.BufferAttribute(a, 3)); drops = new THREE.LineSegments(q, new THREE.LineBasicMaterial({ color: "#dfeaf5", transparent: true, opacity: .3 })); drops.frustumCulled = false; g.add(drops); }
-  return { g, crowd, drops, sun: d, focus(x, z) { const k = 72 / 2048; x = Math.round(x / k) * k; z = Math.round(z / k) * k; d.position.set(x - 16, 40, z + 24); d.target.position.set(x, 0, z); } };
+  return { g, crowd, drops, nap, sun: d, focus(x, z) { const k = 72 / 2048; x = Math.round(x / k) * k; z = Math.round(z / k) * k; d.position.set(x - 16, 40, z + 24); d.target.position.set(x, 0, z); } };
 }
 function ballMesh() {
   const c = document.createElement("canvas"); c.width = 256; c.height = 128; const g = c.getContext("2d"); g.fillStyle = "#fbfbf6"; g.fillRect(0, 0, 256, 128); for (let j = 0; j < 4; j++) for (let i = 0; i < 6; i++) { const x = i * 43 + (j % 2) * 21 + 8, y = j * 34 + 12; g.fillStyle = (i + j) % 3 ? "#1b2230" : "#ff5a1f"; g.beginPath(); for (let k = 0; k < 5; k++) g.lineTo(x + Math.cos(k * 1.2566) * 9, y + Math.sin(k * 1.2566) * 9); g.fill(); }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; const m = new THREE.Mesh(new THREE.SphereGeometry(.135, 20, 14), new THREE.MeshStandardMaterial({ map: t, roughness: .45 })); m.castShadow = true; return m;
+}
+
+/* What a hard challenge leaves behind: clods of turf in the air and skid marks in the grass. */
+class Turf {
+  constructor(scene) {
+    this.n = 90; this.i = 0; this.p = []; this.sk = 0; this.o = new THREE.Object3D(); const im = (g, m, n) => { const x = new THREE.InstancedMesh(g, m, n); x.frustumCulled = false; this.o.scale.setScalar(0); this.o.updateMatrix(); for (let i = 0; i < n; i++) x.setMatrixAt(i, this.o.matrix); scene.add(x); return x; };
+    this.m = im(new THREE.TetrahedronGeometry(.045), new THREE.MeshLambertMaterial({ color: "#ffffff" }), this.n); const c = new THREE.Color(); for (let i = 0; i < this.n; i++) this.m.setColorAt(i, c.set(["#4d8f36", "#6b4d2a", "#3a7329", "#5b4123", "#79a84a"][i % 5]));
+    this.s = im(new THREE.PlaneGeometry(.17, .75).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: "#3a2c14", transparent: true, opacity: .34, depthWrite: false }), 60); this.s.renderOrder = 1;
+  }
+  kick([x, z, vx, vz, n]) {
+    for (let k = 0; k < n; k++) { const j = this.i++ % this.n; this.p[j] = { x: x + ru(-.2, .2), y: .05, z: z + ru(-.2, .2), vx: vx * ru(.15, .55) + ru(-1.2, 1.2), vy: ru(1.2, 3.4), vz: vz * ru(.15, .55) + ru(-1.2, 1.2), r: rnd() * 6, l: 1.1, k: ru(.5, 1.25) }; }
+    if (Math.hypot(vx, vz) > 2) { const o = this.o; o.position.set(x, .044, z); o.rotation.set(0, Math.atan2(vx, vz), 0); o.scale.set(ru(.6, 1.2), 1, ru(.6, 1.1)); o.updateMatrix(); this.s.setMatrixAt(this.sk++ % 60, o.matrix); this.s.instanceMatrix.needsUpdate = true; }
+  }
+  tick(dt) {
+    let any = false; const o = this.o; for (let j = 0; j < this.n; j++) { const q = this.p[j]; if (!q) continue; any = true; q.l -= dt; q.vy -= 9.8 * dt; q.x += q.vx * dt; q.z += q.vz * dt; q.y += q.vy * dt; if (q.y < .03) { q.y = .03; q.vy = 0; q.vx *= .7; q.vz *= .7; } else q.r += dt * 9; o.position.set(q.x, q.y, q.z); o.rotation.set(q.r, q.r * .7, 0); o.scale.setScalar(q.l > 0 ? q.k * Math.min(1, q.l * 4) : 0); o.updateMatrix(); this.m.setMatrixAt(j, o.matrix); if (q.l <= 0) this.p[j] = null; }
+    if (any) this.m.instanceMatrix.needsUpdate = true;
+  }
 }
 
 /* Small turntable used by the player creator and the title screen. */

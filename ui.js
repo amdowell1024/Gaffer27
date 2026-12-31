@@ -1017,7 +1017,7 @@ const A = {
   pickLg: v => pickClub(v), lgtab: v => { tab.lg = v; render(); },
   create: () => openCreator(null), badge: () => { if (startCourse()) toast("Course started."); render(); },
   cuptab: v => { tab.cup = v; render(); }, setLevel: v => { S.settings.sim = +v; render(); }, setDiff: v => { S.settings.diff = +v; render(); },
-  set: v => { const [k, x] = JSON.parse(v); S.settings[k] = x; render(); },
+  set: v => { const [k, x] = JSON.parse(v); S.settings[k] = x; if (k === "gq") S.settings.flat = false; render(); },
   dragMode: () => { tab.drag = !tab.drag; render(); }, resetPos: () => { myClub().off = {}; toast("Positions reset."); render(); },
   clubInfo: v => { const c = C(v); sheet(c.name, `<p class="muted small">${esc(c.stadium)} · Manager: ${esc(c.mgr || (v === S.mgr.club ? S.mgr.name : "vacant"))} · Squad ${strength(v).toFixed(1)}</p><div class="list">${squad(v).sort((a, b) => b.ovr - a.ovr).map(p => `<button class="li" data-r="${p.id}">${ovrB(p.ovr)}<span class="main"><span class="nm">${esc(p.name)}</span><span class="sub">${posStr(p)} · ${p.age} · ${money(value(p))}</span></span></button>`).join("")}</div>`).then(r => { if (r) playerSheet(+r); }); },
   edtab: v => { tab.ed = v; tab.zoom = v === "look" ? tab.zoom : false; render(); }, pvz: () => { tab.zoom = !tab.zoom; render(); },

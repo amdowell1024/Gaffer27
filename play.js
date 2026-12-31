@@ -14,9 +14,11 @@ const Sound = {
   crowd(v) { if (this.ctx) this.bed.gain.setTargetAtTime(v, this.ctx.currentTime, .5); },
   tone(f, t, d, g, type) { const c = this.ctx, o = c.createOscillator(), a = c.createGain(); o.type = type || "sine"; o.frequency.value = f; a.gain.setValueAtTime(0, c.currentTime + t); a.gain.linearRampToValueAtTime(g, c.currentTime + t + .01); a.gain.exponentialRampToValueAtTime(.001, c.currentTime + t + d); o.connect(a); a.connect(this.master); o.start(c.currentTime + t); o.stop(c.currentTime + t + d + .05); return o; },
   burst(f, d, g) { const c = this.ctx, s = c.createBufferSource(), a = c.createGain(), q = c.createBiquadFilter(); s.buffer = this.noise; q.type = "bandpass"; q.frequency.value = f; q.Q.value = .6; a.gain.setValueAtTime(.01, c.currentTime); a.gain.linearRampToValueAtTime(g, c.currentTime + .12); a.gain.exponentialRampToValueAtTime(.001, c.currentTime + d); s.connect(q); q.connect(a); a.connect(this.master); s.start(0, Math.random() * 2); s.stop(c.currentTime + d); },
+  scuff(g) { const c = this.ctx, s = c.createBufferSource(), a = c.createGain(), q = c.createBiquadFilter(); s.buffer = this.noise; q.type = "highpass"; q.frequency.value = 900; a.gain.setValueAtTime(g * 5, c.currentTime); a.gain.exponentialRampToValueAtTime(.001, c.currentTime + .22); s.connect(q); q.connect(a); a.connect(this.master); s.start(0, Math.random() * 2); s.stop(c.currentTime + .25); },
   play(k) {
     if (!this.ctx || !this.on || !k) return;
     if (k === "kick" || k === "shot") { const o = this.tone(k === "shot" ? 150 : 120, 0, .1, k === "shot" ? .5 : .22, "triangle"); o.frequency.exponentialRampToValueAtTime(45, this.ctx.currentTime + .1); }
+    else if (k === "thud" || k === "tackle") { const h = k === "tackle", o = this.tone(h ? 105 : 78, 0, h ? .16 : .12, h ? .6 : .32, "sine"); o.frequency.exponentialRampToValueAtTime(34, this.ctx.currentTime + .14); this.scuff(h ? .5 : .16); }
     else if (k === "whistle") { this.tone(2350, 0, .32, .1, "square"); this.tone(2420, 0, .32, .08, "square"); }
     else if (k === "goal") this.burst(720, 4.5, 1.5); else if (k === "save") { this.burst(560, 1.4, .8); this.tone(90, 0, .12, .3, "triangle"); } else if (k === "post") { this.tone(880, 0, .5, .25, "triangle"); this.burst(560, 1.2, .7); }
   },
@@ -48,13 +50,14 @@ function playMatch3D(m, o) {
     /* Controls sit at fixed spots, worked out once per screen size. */
     const pads = {}; const place = () => { const css = getComputedStyle(st), px = k => parseFloat(css.getPropertyValue(k)) || 0, jb = q("#joy"); void px; pads.joy = [jb.offsetLeft + jb.offsetWidth / 2, jb.offsetTop + jb.offsetHeight / 2, jb.offsetWidth / 2]; for (const k of "abc") { const e = q("#k" + k); pads[k] = [e.offsetLeft + e.offsetWidth / 2, e.offsetTop + e.offsetHeight / 2, e.offsetWidth / 2]; } };
     let gq = 3; const quality = () => { R.shadowMap.enabled = gq > 0; R.shadowMap.type = gq > 1 ? THREE.PCFShadowMap : THREE.BasicShadowMap; return Math.min(devicePixelRatio || 1, [1, 1.35, 1.7, 2][gq]); };
-    let scene, cam, rig, ball, bs, ring, ring2, stad, trail;
+    let scene, cam, rig, ball, bs, ring, ring2, stad, trail, mud, offA, offB;
     try {
       R = new THREE.WebGLRenderer({ canvas: q("#gl"), antialias: true, powerPreference: "high-performance" }); scene = new THREE.Scene(); cam = new THREE.PerspectiveCamera(30, 2, .5, 400);
       gq = set.gq == null ? 3 : set.gq; dpr = quality(); R.toneMapping = THREE.NoToneMapping;
       const time = rc(["day", "day", "dusk", "night", "night"]), rain = rnd() < .16; stad = buildStadium(scene, time, kits, hc.stadium || hc.name, rain);
       rig = new Rig(scene, 23); ball = ballMesh(); ball.scale.setScalar(1.18); scene.add(ball); bs = new THREE.Mesh(new THREE.CircleGeometry(.17, 14).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0, transparent: true, opacity: .4, depthWrite: false })); scene.add(bs);
       const rm = (r1, r2, c, op) => { const x = new THREE.Mesh(new THREE.RingGeometry(r1, r2, 28).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: op, depthWrite: false })); x.renderOrder = 2; scene.add(x); return x; }; ring = rm(.62, .82, "#ffd21f", .95); ring2 = rm(.5, .62, "#ffffff", .75);
+      mud = new Turf(scene); const ln = c => { const x = new THREE.Mesh(new THREE.PlaneGeometry(.16, HW * 2).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: .9, depthWrite: false })); x.renderOrder = 3; x.visible = false; scene.add(x); return x; }; offA = ln("#38b6ff"); offB = ln("#ff5a1f"); // offside graphic: the defenders' line and the attacker's
       trail = new THREE.Line(new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(new Float32Array(14 * 3), 3)), new THREE.LineBasicMaterial({ color: "#ffffff", transparent: true, opacity: .5 })); trail.frustumCulled = false; scene.add(trail);
     } catch (e) { st.remove(); document.documentElement.classList.remove("inmatch"); if (R) R.dispose(); fail(e); return; }
     fit(); addEventListener("resize", refit); addEventListener("orientationchange", refit);
@@ -147,10 +150,10 @@ function playMatch3D(m, o) {
     const vis = () => { if (document.hidden) pause(); }; document.addEventListener("visibilitychange", vis); q("#pz").addEventListener("pointerup", pause);
 
     // ---------------- replay
-    const ST = ["run", "slide", "down", "dive", "jump", "cele"], buf = []; let rep = null, snapN = 0;
-    const snap = () => { if (snapN++ & 1) return; const F = new Float32Array(23 * 12 + 3); F.fill(-1); for (const a of sim.all) { const i = slotOf.get(a); if (i == null) continue; F.set([i, a.x, a.z, a.f, a.speed, ST.indexOf(a.state), a.t, a.kt, a.dv || 0, a.dy || 0, (a.big ? 1 : 0) + (holds(a) ? 2 : 0) + (a.gk ? 4 : 0), 0], i * 12); } F.set([22, ref.x, ref.z, ref.f, ref.speed, 0, 0, 9, 0, 0, 0, 0], 22 * 12); F.set([sim.ball.x, sim.ball.y, sim.ball.z], 23 * 12); buf.push(F); if (buf.length > 165) buf.shift(); };
+    const ST = ["run", "slide", "down", "dive", "jump", "cele", "fall"], buf = []; let rep = null, snapN = 0;
+    const snap = () => { if (snapN++ & 1) return; const F = new Float32Array(23 * 14 + 3); F.fill(-1); for (const a of sim.all) { const i = slotOf.get(a); if (i == null) continue; F.set([i, a.x, a.z, a.f, a.speed, ST.indexOf(a.state), a.t, a.kt, a.dv || 0, a.dy || 0, (a.big ? 1 : 0) + (holds(a) ? 2 : 0) + (a.gk ? 4 : 0), 0, a.bx || 0, a.bz || 0], i * 14); } F.set([22, ref.x, ref.z, ref.f, ref.speed, 0, 0, 9, 0, 0, 0, 0, 0, 0], 22 * 14); F.set([sim.ball.x, sim.ball.y, sim.ball.z], 23 * 14); buf.push(F); if (buf.length > 165) buf.shift(); };
     const holds = a => a.gk && sim.ball.own === a && sim.phase === "play" && sim.hands(a);
-    const playFrame = () => { const n = rep.f.length - 1, i = Math.min(n - 1, Math.floor(rep.i)), t = clamp(rep.i - i, 0, 1), A = rep.f[i], B = rep.f[i + 1]; for (let k = 0; k < 23; k++) { const o = k * 12; if (A[o] < 0 || !rig.info[k]) continue; const far = Math.hypot(B[o + 1] - A[o + 1], B[o + 2] - A[o + 2]) > 2, L = q => far || B[o] < 0 ? A[o + q] : lerp(A[o + q], B[o + q], t); rig.pose(k, { x: L(1), z: L(2), f: far ? A[o + 3] : A[o + 3] + angDiff(A[o + 3], B[o + 3]) * t, y: 0, speed: L(4), state: ST[A[o + 5]], t: A[o + 6], kt: B[o + 7] < A[o + 7] ? A[o + 7] : L(7), dv: A[o + 8], dy: A[o + 9], big: A[o + 10] & 1, hold: A[o + 10] & 2, ready: A[o + 10] & 4 }, time); } const b = 23 * 12, far = Math.hypot(B[b] - A[b], B[b + 2] - A[b + 2]) > 3, w = q => far ? A[b + q] : lerp(A[b + q], B[b + q], t); return [w(0), w(1), w(2)]; };
+    const playFrame = () => { const n = rep.f.length - 1, i = Math.min(n - 1, Math.floor(rep.i)), t = clamp(rep.i - i, 0, 1), A = rep.f[i], B = rep.f[i + 1]; for (let k = 0; k < 23; k++) { const o = k * 14; if (A[o] < 0 || !rig.info[k]) continue; const far = Math.hypot(B[o + 1] - A[o + 1], B[o + 2] - A[o + 2]) > 2, L = q => far || B[o] < 0 ? A[o + q] : lerp(A[o + q], B[o + q], t); rig.pose(k, { x: L(1), z: L(2), f: far ? A[o + 3] : A[o + 3] + angDiff(A[o + 3], B[o + 3]) * t, y: 0, speed: L(4), state: ST[A[o + 5]], t: A[o + 6], kt: B[o + 7] < A[o + 7] ? A[o + 7] : L(7), dv: A[o + 8], dy: A[o + 9], bx: L(12), bz: L(13), big: A[o + 10] & 1, hold: A[o + 10] & 2, ready: A[o + 10] & 4 }, time); } const b = 23 * 14, far = Math.hypot(B[b] - A[b], B[b + 2] - A[b + 2]) > 3, w = q => far ? A[b + q] : lerp(A[b + q], B[b + q], t); return [w(0), w(1), w(2)]; };
     const startReplay = () => { if (buf.length < 40) return; letGo(); rep = { f: buf.slice(-135), i: 0, end: Math.sign(sim.ball.x) || 1 }; st.classList.add("rep"); tk.className = ""; }; const stopReplay = () => { rep = null; camera.cut = true; st.classList.remove("rep"); }; q("#skipR").addEventListener("pointerup", stopReplay);
 
     // ---------------- camera
@@ -170,7 +173,7 @@ function playMatch3D(m, o) {
     };
 
     // ---------------- main loop
-    let last = 0, acc = 0, time = 0, fr = 0, cut = sim.cut, slow = 0, n = 0, celeT = 0, lastLast = null; const tr = [];
+    let last = 0, acc = 0, time = 0, fr = 0, cut = sim.cut, slow = 0, n = 0, celeT = 0, lastLast = null, hitT = 0; const tr = [];
     let B0 = [0, 0, 0]; const ref = { x: 6, z: 6, f: 0, vx: 0, vz: 0, speed: 0 };
     const refStep = dt => { const b = sim.ball, dx = b.x - 5 * (Math.sign(b.x - ref.x) || 1) - ref.x, dz = clamp(b.z * .7 + (b.z > 0 ? -7 : 7), -30, 30) - ref.z, L = Math.hypot(dx, dz), v = L < 2 ? 0 : Math.min(6.4, L * .75), k = 1 - Math.exp(-3 * dt); ref.vx += (dx / (L || 1) * v - ref.vx) * k; ref.vz += (dz / (L || 1) * v - ref.vz) * k; ref.px = ref.x; ref.pz = ref.z; ref.pf = ref.f; ref.x += ref.vx * dt; ref.z += ref.vz * dt; ref.speed = Math.hypot(ref.vx, ref.vz); ref.f += angDiff(ref.f, ref.speed > 1 ? Math.atan2(ref.vx, ref.vz) : Math.atan2(b.x - ref.x, b.z - ref.z)) * (1 - Math.exp(-7 * dt)); };
     const keep0 = () => { for (const a of sim.all) { a.px = a.x; a.pz = a.z; a.pf = a.f; } const b = sim.ball; b.px = b.x; b.py = b.y; b.pz = b.z; };
@@ -182,16 +185,16 @@ function playMatch3D(m, o) {
       else {
         const b = sim.ball, j = b.px == null || Math.hypot(b.x - b.px, b.z - b.pz) > 3; px = j ? b.x : lerp(b.px, b.x, al); py = j ? b.y : lerp(b.py, b.y, al); pz = j ? b.z : lerp(b.pz, b.z, al); rig.ball = { x: px, z: pz };
         const own = b.own && b.own.si;
-        for (const a of sim.all) { const i = slotOf.get(a); if (i == null) continue; po.x = at(a, "x"); po.z = at(a, "z"); po.f = at(a, "f"); po.speed = a.speed; po.state = a.state; po.t = a.t; po.kt = a.kt; po.big = a.big; po.dv = a.dv; po.dy = a.dy; po.throwIn = sim.phase === "set" && sim.live && sim.taker === a && sim.set.type === "throw"; po.hold = holds(a); po.thr = a.thr; po.ready = a.gk && !po.hold && own !== a.si && Math.abs(px - a.x) < 38; rig.pose(i, po, time); }
-        po.x = at(ref, "x"); po.z = at(ref, "z"); po.f = at(ref, "f"); po.speed = ref.speed; po.state = "run"; po.kt = 9; po.big = po.throwIn = po.hold = po.ready = false; rig.pose(22, po, time);
+        for (const a of sim.all) { const i = slotOf.get(a); if (i == null) continue; po.x = at(a, "x"); po.z = at(a, "z"); po.f = at(a, "f"); po.speed = a.speed; po.state = a.state; po.t = a.t; po.kt = a.kt; po.big = a.big; po.dv = a.dv; po.dy = a.dy; po.bx = a.bx; po.bz = a.bz; po.throwIn = sim.phase === "set" && sim.live && sim.taker === a && sim.set.type === "throw"; po.hold = holds(a); po.thr = a.thr; po.ready = a.gk && !po.hold && own !== a.si && Math.abs(px - a.x) < 38; rig.pose(i, po, time); }
+        po.x = at(ref, "x"); po.z = at(ref, "z"); po.f = at(ref, "f"); po.speed = ref.speed; po.state = "run"; po.kt = 9; po.bx = po.bz = 0; po.big = po.throwIn = po.hold = po.ready = false; rig.pose(22, po, time);
         const u = sim.uc; if (u && sim.phase !== "goal" && ctx !== "watch") {
-          const ux = at(u, "x"), uz = at(u, "z"); ring.visible = true; ring.position.set(ux, .03, uz); showTag = true; if (tagN !== u.id) { tagN = u.id; tagT.textContent = P(u.id).name.split(" ").slice(-1)[0]; } project(ux, 2.0 + (P(u.id).ht - 180) * .01, uz, tag);
+          const ux = at(u, "x"), uz = at(u, "z"); ring.visible = true; ring.position.set(ux, .05, uz); showTag = true; if (tagN !== u.id) { tagN = u.id; tagT.textContent = P(u.id).name.split(" ").slice(-1)[0]; } project(ux, 2.0 + (P(u.id).ht - 180) * .01, uz, tag);
           const nx = ctx === "def" && sim.next; if (nx) { showNext = true; project(at(nx, "x"), 2.02, at(nx, "z"), pin2); }
-          if (ctx === "att" && (b.own === u || sim.target === u)) { const t2 = sim.aim(u, Math.hypot(I.x, I.z) > .25 ? [I.x, I.z] : null, false); if (t2) { ring2.visible = true; ring2.position.set(at(t2, "x"), .03, at(t2, "z")); } }
+          if (ctx === "att" && (b.own === u || sim.target === u)) { const t2 = sim.aim(u, Math.hypot(I.x, I.z) > .25 ? [I.x, I.z] : null, false); if (t2) { ring2.visible = true; ring2.position.set(at(t2, "x"), .05, at(t2, "z")); } }
         }
       }
       if (!showTag) tag.style.opacity = 0; if (!showNext) pin2.style.opacity = 0;
-      B0 = [px, py, pz]; rig.flush(); ball.position.set(px, py + .155, pz); if (lastLast) { const dx = px - lastLast[0], dz = pz - lastLast[1], L = Math.hypot(dx, dz); if (L > .0005 && L < 3) { spinAx.set(dz / L, 0, -dx / L); ball.rotateOnWorldAxis(spinAx, Math.min(L / .135, 1.1)); } } lastLast = [px, pz]; bs.position.set(px, .028, pz); bs.material.opacity = .42 / (1 + py * .5);
+      B0 = [px, py, pz]; rig.flush(); ball.position.set(px, py + .155, pz); if (lastLast) { const dx = px - lastLast[0], dz = pz - lastLast[1], L = Math.hypot(dx, dz); if (L > .0005 && L < 3) { spinAx.set(dz / L, 0, -dx / L); ball.rotateOnWorldAxis(spinAx, Math.min(L / .135, 1.1)); } } lastLast = [px, pz]; bs.position.set(px, .046, pz); bs.material.opacity = .42 / (1 + py * .5);
       if (tr.length && Math.hypot(px - tr[tr.length - 1][0], pz - tr[tr.length - 1][2]) > 3) tr.length = 0; tr.push([px, py + .135, pz]); if (tr.length > 14) tr.shift(); const fast = sim.ball.shot || (sim.ball.y > 1.2 && !sim.ball.own); trail.visible = !!fast && !rep; if (trail.visible) { const a = trail.geometry.attributes.position; for (let i = 0; i < 14; i++) a.setXYZ(i, ...(tr[i] || tr[tr.length - 1])); a.needsUpdate = true; }
       const ex = sim.phase === "goal" || rep ? 1 : clamp((Math.abs(px) - 26) / 30, 0, .35); stad.crowd.forEach((c, i) => { c.position.y = c.userData.y + ex * Math.abs(Math.sin(time * (5 + i % 3) + i * 2)) * .28; }); if (stad.drops) { stad.drops.position.y = -((time * 24) % 12); stad.drops.position.x = cp.x; }
     };
@@ -202,7 +205,7 @@ function playMatch3D(m, o) {
         readStick();
         if (rep) { rep.i += dt * 30 * .55; if (rep.i >= rep.f.length - 1) { stopReplay(); } }
         else {
-          acc += dt; let k = 0; while (acc >= 1 / 60 && k++ < 5) { keep0(); sim.step(1 / 60); refStep(1 / 60); acc -= 1 / 60; if (sim.phase !== "goal" || sim.dt > 3.2) snap(); if (sim.sfx) { Sound.play(sim.sfx); if (sim.sfx === "goal") Sound.crowd(.5); sim.sfx = null; } } if (acc > .2) acc = 0;
+          if (sim.bump) { const hot = us >= 0 && sim.uc && Math.hypot(sim.uc.x - sim.ball.x, sim.uc.z - sim.ball.z) < 4; if (sim.bump > 1.9 && hot) { hitT = .11; sim.shake = Math.max(sim.shake || 0, Math.min(.3, sim.bump * .07)); } sim.bump = 0; } hitT -= dt; acc += hitT > 0 ? dt * .3 : dt; let k = 0; while (acc >= 1 / 60 && k++ < 5) { keep0(); sim.step(1 / 60); refStep(1 / 60); acc -= 1 / 60; if (sim.phase !== "goal" || sim.dt > 3.2) snap(); if (sim.sfx) { Sound.play(sim.sfx); if (sim.sfx === "goal") Sound.crowd(.5); sim.sfx = null; } } if (acc > .2) acc = 0;
           if (sim.subsDue) { sim.subsDue = false; m.minute = Math.max(60, sim.min()); const n0 = m.events.length; for (const i of [0, 1]) if (i !== us || set.autoSubs || !T()) aiSubs(m, i); m.events.slice(n0).forEach(e => sim.say(e[3], "sub", e[2])); sim.sync(); }
           dress();
           if (sim.cut !== cut) { cut = sim.cut; camera.cut = true; q("#fade").classList.remove("go"); void q("#fade").offsetWidth; q("#fade").classList.add("go"); }
@@ -214,9 +217,11 @@ function playMatch3D(m, o) {
         for (const k of "abc") { const h = held[k]; if (!h || !h.kick) continue; const ms = performance.now() - h.t; arc[k].style.strokeDashoffset = 296 * (1 - clamp((ms - 60) / (MAXH - 60), 0, 1)); if (ms >= MAXH) fire(k); }
         const ex = Math.abs(sim.ball.x); if (fr % 40 === 0 && sim.phase === "play") Sound.crowd(.12 + clamp((ex - 25) / 27, 0, 1) * .2);
       }
-      draw(clamp(acc * 60, 0, 1)); camera(paused ? 0 : dt); R.render(scene, cam); if (fr++ % 6 === 0) hud();
+      if (sim.divots) { sim.divots.forEach(v => mud.kick(v)); sim.divots = null; } if (!paused) mud.tick(rep ? 0 : dt);
+      { const F = sim.flag, on = F && !rep && sim.phase === "dead" && sim.t - F.t < 2.4; offA.visible = offB.visible = !!on; if (on) { offA.position.set(F.line, .052, 0); offB.position.set(F.x, .054, 0); } }
+      draw(clamp(acc * 60, 0, 1)); camera(paused ? 0 : dt); const near = gq > 2 && !set.flat && cam.position.y < 8; if (stad.nap[0].visible !== near) stad.nap.forEach(x => { x.visible = near; }); R.render(scene, cam); // standing blades only where the camera is low enough to see them if (fr++ % 6 === 0) hud();
       // hold the frame rate: step the graphics down if the phone can't keep up
-      if (!paused) { if (dt > .0215) slow++; if (++n === 150) { if (slow > 60 && gq > 0 && !window.__noauto) { gq--; set.gq = gq; dpr = quality(); scene.traverse(x => { if (x.material) x.material.needsUpdate = true; }); fit(); } n = slow = 0; } }
+      if (!paused) { if (dt > .0215) slow++; if (++n === 150) { if (slow > 60 && gq > 0 && !window.__noauto) { if (gq > 2 && !set.flat) set.flat = true; else gq--; set.gq = gq; dpr = quality(); scene.traverse(x => { if (x.material) x.material.needsUpdate = true; }); fit(); } n = slow = 0; } }
     };
     window.__sim = sim; window.__pads = pads; // handy when testing
     raf = requestAnimationFrame(loop);
