@@ -836,8 +836,13 @@ function aiTactic(k, opp) {
 }
 
 // ---------------------------------------------------------------- career difficulty
-/* name, your goals, their goals, what you pay for players, how fast board confidence falls, what it does */
-const LEVELS = [["Relaxed", 1.3, .78, .85, .55, "Your team plays well above itself. Players cost 15% less and the board is very patient."], ["Easy", 1.14, .89, .93, .8, "A helping hand in simulated matches, friendlier prices, a patient board."], ["Normal", 1, 1, 1, 1, "Results follow the squads, tactics and form."], ["Hard", .9, 1.1, 1.1, 1.25, "Opponents raise their game against you. Players cost 10% more and the board expects more."], ["Brutal", .8, 1.22, 1.22, 1.6, "Every point is a fight. Clubs overcharge you and the board loses patience quickly."]];
+/* name, your goals, their goals, what you pay for players, how fast board confidence falls, what it does, how much of a stronger squad's edge counts, how fresh opponents are at least */
+const LEVELS = [
+  ["Relaxed", 1.3, .78, .85, .55, "Your team plays well above itself. Players cost 15% less and the board is very patient.", 1, 0],
+  ["Easy", 1.14, .89, .93, .8, "A helping hand in simulated matches, friendlier prices, a patient board.", 1, 0],
+  ["Normal", 1, 1, 1, 1, "Results follow the squads, tactics and form.", 1, 78],
+  ["Hard", .92, 1.1, 1.12, 1.15, "Opponents are fresh and raise their game against you. Players cost 12% more and the board expects more.", .8, 86],
+  ["Brutal", .81, 1.22, 1.3, 1.3, "Even the best squad has to fight for every point, and big clubs will punish you. Players cost 30% more and the board loses patience.", .62, 93]];
 const simLevel = () => { const x = S.settings && S.settings.sim; return x == null ? 2 : x; };
 
 // ---------------------------------------------------------------- match engine
@@ -881,14 +886,15 @@ function sideStrength(side, minute) {
   side.on.forEach(([slot, id], i) => {
     if (!id) return;
     const p = P(id), d = dutyOf(c, i, slot);
-    const cond = (.72 + .28 * clamp(curFit(side, id, minute), 0, 100) / 100) * (.93 + .14 * p.morale / 100);
+    const cond = (.72 + .28 * clamp(Math.max(curFit(side, id, minute), side.fresh ? side.fresh - Math.max(0, minute - (side.played[id] || 0)) * .15 : 0), 0, 100) / 100) * (.93 + .14 * p.morale / 100);
     const e = p.ovr * posFit(p.positions, slot) * cond * (1 + clamp(keyFit(p, d) * .002, -.02, .02));
     att += W_ATT[slot] * (1 + d[6][0] * .35) * e; mid += W_MID[slot] * (1 + d[6][1] * .35) * e; dfn += W_DEF[slot] * (1 + d[6][2] * .35) * e;
   });
   return [att / wa, mid / MID_REF, dfn / wd];
 }
 function newMatch(h, a) {
-  return { minute: 0, sides: [makeSide(h, a), makeSide(a, h)], events: [], dirty: true, lam: [1.4, 1.1], poss: .5, pacc: [0, 0], done: false };
+  const sides = [makeSide(h, a), makeSide(a, h)], mc = S.mgr.club; if (mc && (h === mc || a === mc)) sides[h === mc ? 1 : 0].fresh = LEVELS[simLevel()][7]; // other managers rest their stars for the match against you
+  return { minute: 0, sides, events: [], dirty: true, lam: [1.4, 1.1], poss: .5, pacc: [0, 0], done: false };
 }
 function compute(m) {
   const [h, a] = m.sides;
@@ -919,7 +925,11 @@ function compute(m) {
     own *= .82 ** missing; opp *= 1.18 ** missing;
     lams[i] *= own; lams[1 - i] *= opp;
   });
-  const lv = LEVELS[simLevel()], ui = h.key === S.mgr.club ? 0 : a.key === S.mgr.club ? 1 : -1; if (ui >= 0) { lams[ui] *= lv[1]; lams[1 - ui] *= lv[2]; }
+  const lv = LEVELS[simLevel()], ui = h.key === S.mgr.club ? 0 : a.key === S.mgr.club ? 1 : -1;
+  if (ui >= 0) { // a big squad still helps on the top levels, but it no longer decides the match alone
+    const u = lams[ui], o = lams[1 - ui], c = lv[6]; lams[ui] = (u > 1.25 ? 1.25 * (u / 1.25) ** c : u) * lv[1]; lams[1 - ui] = (o < 1.15 ? 1.15 * (o / 1.15) ** c : o) * lv[2];
+  }
+  const gd = h.goals - a.goals; if (Math.abs(gd) > 2) lams[gd > 0 ? 0 : 1] *= Math.abs(gd) > 4 ? .4 : .65; // a side three up eases off
   m.lam = [clamp(lams[0], .12, 5.5), clamp(lams[1], .12, 5.5)];
   m.poss = poss; m.dirty = false;
 }

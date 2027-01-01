@@ -876,7 +876,7 @@ VIEWS.cup = () => {
 };
 const mineTie = t => +(!!S.mgr.club && (t.h === S.mgr.club || t.a === S.mgr.club));
 VIEWS.level = () => {
-  const cur = simLevel(), st = S.settings, d3 = ["Defenders give you time and your shots fly in.", "A gentle game while you learn the controls.", "A fair fight. The better side usually wins.", "Quick pressing, sharp finishing, few mistakes.", "The best opponents we have. Good luck."];
+  const cur = simLevel(), st = S.settings, d3 = ["Defenders give you time and your shots fly in.", "A gentle game while you learn the controls.", "A fair fight. The better side usually wins.", "Quick pressing, sharp finishing, and your own man gets less help in duels.", "They press in pairs, finish their chances and close the gap to a star squad. Draws are good results here."];
   return `<div class="card"><h3>Career difficulty</h3><p class="small muted">Used for quick results, text commentary and matches you watch, and for transfer prices and the board's patience. The match odds on the home screen include it.</p>
     <div class="list">${LEVELS.map((x, i) => `<button class="li" data-a="setLevel" data-v="${i}" aria-pressed="${i === cur}"><span class="main"><span class="nm">${x[0]}</span><span class="sub" style="white-space:normal">${x[5]}</span></span>${i === cur ? `<b class="good">On</b>` : ""}</button>`).join("")}</div></div>
   <div class="card"><h3>Playable 3D matches</h3><p class="small muted">How good the other team is when you are on the stick. You can also change it before any match.</p>
